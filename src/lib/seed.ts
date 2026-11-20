@@ -1,4 +1,4 @@
-import type { Adjust, Contact, DB, Estimate, Invoice, Job, LineItem } from "./types";
+import type { Adjust, Contact, DB, Estimate, Invoice, Job, LineItem, Settings, TeamMember } from "./types";
 
 let n = 0;
 const id = (p: string) => `${p}${++n}`;
@@ -134,7 +134,7 @@ const job = (
   done: false,
   workflow: "Pending",
   items,
-  crew: ["Kole Gale"],
+  crew: [],
   notes: "",
   report: "",
   chemicals: "",
@@ -160,7 +160,31 @@ const jobs: Job[] = [
   job(115, "c-hannah", "Bathroom 1 & 2 Repaint", [li("Bathroom 1", 0, 1, 420), li("Bathroom 2", 0, 1, 360)], { start: at("2026-10-28", "09:00"), end: at("2026-10-28", "15:00") }, { done: true, workflow: "Completed" }),
   job(116, "c-hannah", "Exterior Shutters Repaint", [li("Exterior Shutters Repaint", 0, 1, 1150)], {}),
   job(117, "c-mainline", "Unit Turnover Repaint - Apt 2A", [li("Unit Turnover Repaint - Apt 2A", 0, 1, 1700)], {}),
+  job(118, "c-kevin", "Kitchen Cabinet Touch-up", [li("Kitchen", 0, 1, 380)], { start: at("2026-11-20", "13:00"), end: at("2026-11-20", "16:00") }),
+  job(119, "c-mainline", "Monthly Common Area Touch-ups", [li("Monthly Common Area Touch-ups", 0, 1, 350)], { start: at("2026-12-07", "08:00"), end: at("2026-12-07", "11:00") }, { seriesId: "ser-mainline" }),
+  job(120, "c-mainline", "Monthly Common Area Touch-ups", [li("Monthly Common Area Touch-ups", 0, 1, 350)], { start: at("2027-01-04", "08:00"), end: at("2027-01-04", "11:00") }, { seriesId: "ser-mainline" }),
+  job(121, "c-mainline", "Monthly Common Area Touch-ups", [li("Monthly Common Area Touch-ups", 0, 1, 350)], { start: at("2027-02-01", "08:00"), end: at("2027-02-01", "11:00") }, { seriesId: "ser-mainline" }),
 ];
+
+const CREW_BY_JOB: Record<number, string[]> = {
+  101: ["t-kole", "t-mike"],
+  102: ["t-mike", "t-dan"],
+  103: ["t-dan"],
+  104: ["t-kole"],
+  105: ["t-mike"],
+  112: ["t-dan"],
+  113: ["t-kole"],
+  114: ["t-mike", "t-dan"],
+  115: ["t-kole"],
+  118: ["t-dan"],
+  119: ["t-dan"],
+  120: ["t-dan"],
+  121: ["t-dan"],
+};
+jobs.forEach((j) => (j.crew = CREW_BY_JOB[j.number] ?? []));
+jobs.find((j) => j.number === 101)!.timeEntries = [{ id: "te1", start: "2026-11-10T08:05:00", end: "2026-11-10T15:50:00", who: "t-kole" }];
+jobs.find((j) => j.number === 104)!.timeEntries = [{ id: "te2", start: "2026-11-05T09:00:00", end: "2026-11-05T12:40:00", who: "t-kole" }];
+jobs.find((j) => j.number === 113)!.timeEntries = [{ id: "te3", start: "2026-10-22T08:10:00", end: "2026-10-22T16:20:00", who: "t-kole" }];
 
 const none: Adjust = { mode: "$", value: 0 };
 const pct0: Adjust = { mode: "%", value: 0 };
@@ -208,7 +232,18 @@ const estimates: Estimate[] = [
   est(111, 104, "paid", "2026-10-27"),
   est(112, 101, "accepted", "2026-11-01"),
   est(113, 117, "archived", "2026-09-15"),
+  est(114, 102, "open", "2026-11-18", {
+    changeOrder: true,
+    parentId: "e110",
+    items: [li("Front Porch Ceiling", 0, 1, 450)],
+    log: [{ at: "2026-11-18T15:30:00", text: "Change order created from Estimate #110" }],
+  }),
 ];
+estimates.find((e) => e.number === 102)!.materials = [
+  { id: "m1", name: "Duration Interior - 12 gal", cost: 816 },
+  { id: "m2", name: "Primer, caulk, patch, tape", cost: 145 },
+];
+estimates.find((e) => e.number === 102)!.items.unshift({ id: id("li"), name: "Hallways & Stairwells", unitPrice: 0, qty: 0, flatRate: 0, section: true });
 
 const inv = (number: number, jobNum: number | null, contactId: string, date: string, items: LineItem[], extra: Partial<Invoice> = {}): Invoice => ({
   id: `i${number}`,
@@ -252,9 +287,61 @@ const invoices: Invoice[] = [
   inv(112, null, "c-mainline", "2026-11-01", [li("Monthly Common Area Touch-ups", 0, 1, 350)], { subscription: { interval: "Monthly", nextDate: "2026-12-01" }, payments: [pay("2026-11-01", 350, "ACH")] }),
 ];
 
+const CATEGORY_OF = (name: string) =>
+  /Paint|Warranty/.test(name) ? "Paint Options" : /Door/.test(name) ? "Doors & Trim" : /Repair/.test(name) ? "Repairs" : "Interior Rooms";
+
+export function defaultSettings(companyName: string): Settings {
+  const day = (open: boolean, from = "07:00", to = "17:00") => ({ open, from, to });
+  return {
+    businessHours: [day(false), day(true), day(true), day(true), day(true), day(true), day(true, "08:00", "12:00")],
+    terms:
+      "1. A deposit (if listed) is due when the estimate is accepted. The balance is due upon completion.\n2. Customer will remove small items and wall hangings before work begins.\n3. Color changes after paint is purchased may incur additional charges.\n4. Workmanship is warrantied for 2 years from the completion date.",
+    pdfFooter: `Thank you for choosing ${companyName}! Fully insured.`,
+    proposal: {
+      about: `${companyName} is a locally owned painting company serving Montgomery and Chester counties. We treat every home like our own: careful prep, clean lines and a spotless job site at the end of every day.`,
+      whyUs: "• Licensed and fully insured\n• Premium Sherwin-Williams and Benjamin Moore paints\n• Furniture moved and floors protected at no charge\n• Daily cleanup and a final walkthrough with you",
+      warranty: "All workmanship is covered for 2 years. If paint peels or blisters because of our prep or application, we come back and fix it at no cost.",
+      testimonials: "“They painted our whole first floor in two days and the place was cleaner than when they arrived.” — Linda K., Phoenixville\n“On time, on budget, and the trim lines are perfect.” — Kevin O., Trappe",
+    },
+    estimateDefaults: { expirationDays: 30, depositPct: 0, message: "Thanks for the opportunity to quote your project! Let us know if you have any questions." },
+    invoiceDefaults: { terms: "Due Upon Receipt", message: "Thank you for your business!" },
+    templates: {
+      estimate: { subject: "Your estimate #{{number}} from {{company}}", body: "Hi {{name}},\n\nThanks for having us out. Your estimate #{{number}} for {{total}} is ready to review and sign here:\n{{link}}\n\n{{company}}", sms: "Hi {{name}}, your estimate #{{number}} from {{company}} ({{total}}) is ready: {{link}}" },
+      invoice: { subject: "Invoice {{number}} from {{company}}", body: "Hi {{name}},\n\nThank you for your business! Invoice {{number}} for {{total}} is ready. You can view and pay it here:\n{{link}}\n\n{{company}}", sms: "Hi {{name}}, invoice {{number}} from {{company}} ({{total}}) is ready: {{link}}" },
+      reminder: { subject: "Friendly reminder: invoice {{number}}", body: "Hi {{name}},\n\nJust a friendly reminder that invoice {{number}} has a balance of {{total}}. You can pay online here:\n{{link}}\n\nThank you!\n{{company}}", sms: "Hi {{name}}, friendly reminder that invoice {{number}} ({{total}}) is still open: {{link}}" },
+      onTheWay: { subject: "We're on the way", body: "Hi {{name}}, our crew is on the way and should arrive shortly. — {{company}}", sms: "Hi {{name}}, {{company}} is on the way! See you soon." },
+      confirmation: { subject: "Appointment confirmed for {{date}}", body: "Hi {{name}},\n\nThis confirms your appointment with {{company}} on {{date}} at {{time}}.\n\nReply to this message if you need to reschedule.", sms: "Hi {{name}}, this confirms {{company}} on {{date}} at {{time}}. Reply to reschedule." },
+      portal: { subject: "Your customer portal with {{company}}", body: "Hi {{name}},\n\nView your estimates, invoices and appointments any time in your portal:\n{{link}}", sms: "Hi {{name}}, here's your {{company}} customer portal: {{link}}" },
+    },
+    notifications: { estimateViewed: true, estimateAccepted: true, invoicePaid: true, newLead: true, jobCompleted: false, dailySummary: false },
+    autoJobTimer: false,
+    callingMode: "phone",
+    calendarTemplates: [
+      { id: "ct1", title: "Estimate walkthrough", minutes: 60, notes: "Measure rooms, photograph surfaces, confirm colors." },
+      { id: "ct2", title: "Paint store pickup", minutes: 30, notes: "" },
+      { id: "ct3", title: "Color consultation", minutes: 45, notes: "Bring fan deck and sample boards." },
+    ],
+    contactNotesTemplate: "Paint colors:\nAccess / pets:\nBest time to reach:",
+  };
+}
+
+export const DEFAULT_TEAM: TeamMember[] = [
+  { id: "t-kole", name: "Kole Gale", role: "Owner", email: "kolesong@hotmail.com", phone: "(610) 906 9406", color: "#1a2c55", login: true, permissions: ["all"] },
+  { id: "t-mike", name: "Mike Russo", role: "Field Crew", email: "mike.russo@example.com", phone: "+1 (610) 555 0141", color: "#e6a23c", login: false, permissions: ["jobs", "calendar", "time"] },
+  { id: "t-dan", name: "Dan Kepler", role: "Field Crew", email: "dan.kepler@example.com", phone: "+1 (610) 555 0142", color: "#309e46", login: false, permissions: ["jobs", "calendar", "time"] },
+];
+
 export function makeSeed(): DB {
   return {
-    version: 1,
+    version: 2,
+    categories: ["Interior Rooms", "Paint Options", "Doors & Trim", "Repairs", "Exterior"],
+    packages: [
+      { id: "pk1", name: "Standard Bedroom Refresh", items: [{ name: "Master Bedroom", unitPrice: 0, qty: 1, flatRate: 650 }, { name: "Door & Trim Only", unitPrice: 0, qty: 1, flatRate: 180 }] },
+      { id: "pk2", name: "Whole Bathroom Package", items: [{ name: "Bathroom 1", unitPrice: 0, qty: 1, flatRate: 420 }, { name: "Drywall Repair", unitPrice: 0, qty: 1, flatRate: 120 }] },
+    ],
+    team: DEFAULT_TEAM,
+    crews: [{ id: "cr-a", name: "Crew A", memberIds: ["t-mike", "t-dan"] }],
+    settings: defaultSettings("KG Painting"),
     company: {
       name: "KG Painting",
       email: "kolesong@hotmail.com",
@@ -271,7 +358,7 @@ export function makeSeed(): DB {
     leadSources: ["Google", "Referral", "Facebook", "Email", "Postcard/Flyer", "Yard Sign", "Nextdoor", "Other"],
     expenseTypes: ["Materials", "Supplies", "Fuel", "Equipment", "Marketing", "Insurance", "Software", "Subcontractor", "Meals", "Vehicle", "Other"],
     contacts,
-    services: serviceNames.map((name, i) => ({ id: `s${i + 1}`, name, unitType: "Per Quantity", price: 0, category: "Painting" })),
+    services: serviceNames.map((name, i) => ({ id: `s${i + 1}`, name, unitType: "Per Quantity", price: 0, category: CATEGORY_OF(name) })),
     jobs,
     estimates,
     invoices,
@@ -283,7 +370,7 @@ export function makeSeed(): DB {
       { id: "x5", type: "Equipment", amount: 145, date: "2026-11-15", description: "32 ft extension ladder rental (3 days)", vendor: "Sunbelt Rentals", jobId: "j102" },
       { id: "x6", type: "Marketing", amount: 389, date: "2026-10-05", description: "1,000 door hanger postcards", vendor: "PostcardMania" },
       { id: "x7", type: "Insurance", amount: 142, date: "2026-11-01", description: "General liability policy", vendor: "NEXT Insurance", recurring: "Monthly" },
-      { id: "x8", type: "Software", amount: 29.99, date: "2026-11-03", description: "Field service software - Essentials", vendor: "Acres IQ", recurring: "Monthly" },
+      { id: "x8", type: "Software", amount: 29.99, date: "2026-10-03", description: "Field service software - Essentials", vendor: "Acres IQ", recurring: "Monthly" },
       { id: "x9", type: "Subcontractor", amount: 450, date: "2026-10-24", description: "Drywall patch and texture", vendor: "Mike's Drywall", jobId: "j113" },
       { id: "x10", type: "Meals", amount: 64.35, date: "2026-11-10", description: "Crew lunch", vendor: "Wawa", jobId: "j101" },
       { id: "x11", type: "Fuel", amount: 71.9, date: "2026-10-30", description: "Truck fuel", vendor: "Sunoco" },
@@ -313,6 +400,6 @@ export function makeSeed(): DB {
       website: false,
       dismissed: false,
     },
-    counters: { job: 118, estimate: 114, invoice: 113 },
+    counters: { job: 122, estimate: 115, invoice: 113 },
   };
 }

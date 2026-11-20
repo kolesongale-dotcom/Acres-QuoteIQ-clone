@@ -55,4 +55,13 @@ export const initials = (s: string) =>
     .map((w) => w[0]?.toUpperCase())
     .join("");
 
-export const daysBetween = (a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / 86400000);
+export function addInterval(iso: string, interval: "Weekly" | "Monthly" | "Quarterly" | "Yearly", times = 1): string {
+  const d = parseLocal(iso.slice(0, 10));
+  if (interval === "Weekly") d.setDate(d.getDate() + 7 * times);
+  if (interval === "Monthly") d.setMonth(d.getMonth() + times);
+  if (interval === "Quarterly") d.setMonth(d.getMonth() + 3 * times);
+  if (interval === "Yearly") d.setFullYear(d.getFullYear() + times);
+  return ymd(d);
+}
+
+export const daysBetween =(a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / 86400000);

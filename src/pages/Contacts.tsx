@@ -1,12 +1,36 @@
 import { ArrowUpDown, ChevronDown, ChevronLeft, CirclePlus, Download, FilePlus2, Mail, MessageSquare, MoreVertical, Pencil, Phone, Plus, Sparkles, Tag, Trash2, UserPlus, Zap } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Empty, Menu, MI, Modal, ModalClose, Pager, SearchBox, SortIcon, Toggle, usePopover, useToast, type MenuEntry } from "../components/ui";
 import { BRAND } from "../lib/brand";
 import { cityState, contactName, contactPerson, estimateTab, estimateTotal, invoiceStatus, invoiceTotal, jobStatus, jobTotal } from "../lib/derive";
 import { fullAddress, initials, mdy, money, uid } from "../lib/format";
 import { getDB, update, useDB } from "../lib/store";
-import type { Contact } from "../lib/types";
+import { deleteFile, fileSize, getFile, openFile, saveFile } from "../lib/files";
+import type { Contact, PersonRef, SiteAddress } from "../lib/types";
+
+export function useFileUrl(id?: string) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    let alive = true;
+    let made: string | undefined;
+    if (!id) {
+      setUrl(undefined);
+      return;
+    }
+    getFile(id).then((b) => {
+      if (b && alive) {
+        made = URL.createObjectURL(b);
+        setUrl(made);
+      }
+    });
+    return () => {
+      alive = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [id]);
+  return url;
+}
 
 export function TypeIcon({ type }: { type: Contact["type"] }) {
   return type === "commercial" ? (
@@ -153,7 +177,14 @@ export function Contacts() {
               {rows.map((c) => (
                 <tr key={c.id} style={{ cursor: "pointer" }} onClick={() => nav(`/crm/contacts/${c.id}`)}>
                   <td>
-                    <div className="t-name">{contactName(c)}</div>
+                    <div className="t-name row gap6">
+                      {contactName(c)}
+                      {c.blacklisted && (
+                        <span className="chip chip-over" style={{ height: 17, fontSize: 10 }}>
+                          Blacklisted
+                        </span>
+                      )}
+                    </div>
                     {c.company && <div className="t-sub">{contactPerson(c)}</div>}
                   </td>
                   <td>
@@ -351,16 +382,25 @@ export function ContactDetail() {
   const [sp] = useSearchParams();
   const isNew = !id || id === "new";
   const existing = db.contacts.find((c) => c.id === id);
-  const [c, setC] = useState<Contact>(() => existing ?? blankContact({ type: sp.get("type") === "commercial" ? "commercial" : "residential" }));
+  const [c, setC] = useState<Contact>(() => existing ?? blankContact({ type: sp.get("type") === "commercial" ? "commercial" : "residential", notes: getDB().settings.contactNotesTemplate }));
   const [quick, setQuick] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [addingAddr, setAddingAddr] = useState(isNew);
   const [tagInput, setTagInput] = useState<string | null>(null);
+  const [newAddr, setNewAddr] = useState<SiteAddress | null>(null);
+  const [person, setPerson] = useState<PersonRef | null>(null);
+  const attachRef = useRef<HTMLInputElement>(null);
+  const photoUrl = useFileUrl(c.photoId);
 
   if (!isNew && !existing) return <Empty title="Contact not found" />;
 
   const set = (p: Partial<Contact>) => setC((x) => ({ ...x, ...p }));
+  // Files and lists are written through immediately so an upload is never lost if the page is closed.
+  const setNow = (p: Partial<Contact>) => {
+    set(p);
+    if (!isNew) update((d) => void Object.assign(d.contacts.find((x) => x.id === c.id) ?? {}, p));
+  };
   const setAddr = (p: Partial<Contact["address"]>) => setC((x) => ({ ...x, address: { ...x.address, ...p } }));
   const save = (silent = false) => {
     if (!c.firstName.trim()) {
@@ -422,13 +462,39 @@ export function ContactDetail() {
         <div style={{ display: "flex", gap: 36, justifyContent: "center", padding: "20px 20px 110px", flexWrap: "wrap" }}>
           {/* left column */}
           <div style={{ width: 670, maxWidth: "100%" }}>
+            {c.blacklisted && (
+              <div className="row gap10" style={{ background: "#fde3e1", border: "1px solid #f6c1bb", color: "#a8261d", borderRadius: 8, padding: "10px 12px", marginBottom: 12, fontSize: 13 }}>
+                <MI name="block" size={18} />
+                <span>
+                  <b>Blacklisted.</b> This contact is flagged in the contact list, customer pickers and send screens.
+                </span>
+              </div>
+            )}
             <div className="row gap16" style={{ alignItems: "flex-start" }}>
-              <div style={{ width: 100, height: 100, borderRadius: 8, background: "#f1f3f6", display: "grid", placeItems: "center", position: "relative", marginTop: 26, flex: "none" }}>
-                {c.firstName ? <span style={{ fontSize: 26, fontWeight: 700, color: "#2e3a4c" }}>{initials(`${c.firstName} ${c.lastName}`)}</span> : <MI name="account_circle" size={34} style={{ color: "#2d3340" }} />}
+              <label title="Upload a photo" style={{ width: 100, height: 100, borderRadius: 8, background: "#f1f3f6", display: "grid", placeItems: "center", position: "relative", marginTop: 26, flex: "none", cursor: "pointer", overflow: "hidden" }}>
+                {photoUrl ? (
+                  <img src={photoUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                ) : c.firstName ? (
+                  <span style={{ fontSize: 26, fontWeight: 700, color: "#2e3a4c" }}>{initials(`${c.firstName} ${c.lastName}`)}</span>
+                ) : (
+                  <MI name="account_circle" size={34} style={{ color: "#2d3340" }} />
+                )}
                 <span style={{ position: "absolute", right: 6, bottom: 6, width: 26, height: 26, borderRadius: "50%", background: "#1f2a44", display: "grid", placeItems: "center", color: "#fff" }}>
                   <MI name="edit" size={14} />
                 </span>
-              </div>
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const meta = await saveFile(f);
+                    if (c.photoId) deleteFile(c.photoId);
+                    setNow({ photoId: meta.id });
+                  }}
+                />
+              </label>
               <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <FField icon="person" label="First Name" required>
                   <input value={c.firstName} onChange={(e) => set({ firstName: e.target.value })} />
@@ -504,6 +570,15 @@ export function ContactDetail() {
                       Turn on when the customer says yes to marketing texts and emails. Customers in Canada need this unless they've had a job, a paid invoice or an inquiry recently.
                     </div>
                   )}
+                  {k === "overrideTax" && c.overrideTax && (
+                    <div className="row gap8" style={{ margin: "4px 0 2px", fontSize: 13 }}>
+                      <span className="grow" style={{ color: "#5b6270" }}>
+                        Tax rate used on new estimates and invoices for this customer (company rate is {db.company.taxRate}%)
+                      </span>
+                      <input className="input" type="number" style={{ width: 90, height: 32 }} value={c.taxRate ?? db.company.taxRate} onChange={(e) => set({ taxRate: Number(e.target.value) })} />
+                      <span>%</span>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -547,23 +622,20 @@ export function ContactDetail() {
               </div>
             )}
 
-            <div style={{ background: "#f2f5fa", borderRadius: 8, padding: 10, border: "1px solid #e6eaf1" }}>
+            <div style={{ background: "#f2f5fa", borderRadius: 8, padding: 10, border: "1px solid #e6eaf1", display: "flex", flexDirection: "column", gap: 10 }}>
               {c.address.street && !addingAddr ? (
                 <AerialCard
-                  label={c.type === "commercial" ? "Commercial" : "Residential"}
+                  label={`${c.type === "commercial" ? "Commercial" : "Residential"} · Primary`}
                   icon={c.type === "commercial" ? "corporate_fare" : "home"}
                   address={fullAddress(c.address)}
                   actions={
                     <>
-                      {["star", "edit", "delete"].map((ic) => (
-                        <button
-                          key={ic}
-                          onClick={() => (ic === "edit" ? setAddingAddr(true) : ic === "delete" ? setAddr({ street: "", city: "", zip: "" }) : toast("Set as primary address"))}
-                          style={{ width: 32, height: 32, borderRadius: 6, background: "#fff", color: "#1f2a44", display: "grid", placeItems: "center", marginLeft: 6 }}
-                        >
-                          <MI name={ic} size={ic === "star" ? 20 : 16} />
-                        </button>
-                      ))}
+                      <span title="Primary address" style={{ width: 32, height: 32, borderRadius: 6, background: "#fff", color: "#f5a524", display: "grid", placeItems: "center", marginLeft: 6 }}>
+                        <MI name="star" size={20} />
+                      </span>
+                      <button onClick={() => setAddingAddr(true)} title="Edit" style={{ width: 32, height: 32, borderRadius: 6, background: "#fff", color: "#1f2a44", display: "grid", placeItems: "center", marginLeft: 6 }}>
+                        <MI name="edit" size={16} />
+                      </button>
                     </>
                   }
                 />
@@ -589,7 +661,68 @@ export function ContactDetail() {
                   </div>
                 </div>
               )}
-              <button className="row gap12" style={{ height: 46, padding: "0 12px", width: "100%", background: "#fff", marginTop: 10, borderRadius: 6, fontWeight: 600, fontSize: 15, color: "#2e3a4c" }} onClick={() => setAddingAddr(true)}>
+              {(c.extraAddresses ?? []).map((a) => (
+                <AerialCard
+                  key={a.id}
+                  label={a.type === "commercial" ? "Commercial" : "Residential"}
+                  icon={a.type === "commercial" ? "corporate_fare" : "home"}
+                  address={fullAddress(a)}
+                  actions={
+                    <>
+                      <button
+                        title="Make primary"
+                        onClick={() => {
+                          const old: SiteAddress = { id: "a" + uid(), type: c.type, ...c.address };
+                          setNow({ address: { street: a.street, city: a.city, state: a.state, zip: a.zip, country: a.country }, type: a.type, extraAddresses: [...(c.extraAddresses ?? []).filter((x) => x.id !== a.id), ...(c.address.street ? [old] : [])] });
+                          toast("Primary address updated");
+                        }}
+                        style={{ width: 32, height: 32, borderRadius: 6, background: "#fff", color: "#1f2a44", display: "grid", placeItems: "center", marginLeft: 6 }}
+                      >
+                        <MI name="star_outline" size={20} />
+                      </button>
+                      <button title="Delete" onClick={() => setNow({ extraAddresses: (c.extraAddresses ?? []).filter((x) => x.id !== a.id) })} style={{ width: 32, height: 32, borderRadius: 6, background: "#fff", color: "#1f2a44", display: "grid", placeItems: "center", marginLeft: 6 }}>
+                        <MI name="delete" size={16} />
+                      </button>
+                    </>
+                  }
+                />
+              ))}
+              {newAddr && (
+                <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr", gap: 8, background: "#fff", borderRadius: 6, padding: 10 }}>
+                  <input className="input" autoFocus placeholder="Street" value={newAddr.street} onChange={(e) => setNewAddr({ ...newAddr, street: e.target.value })} />
+                  <input className="input" placeholder="City" value={newAddr.city} onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })} />
+                  <input className="input" placeholder="State" value={newAddr.state} onChange={(e) => setNewAddr({ ...newAddr, state: e.target.value })} />
+                  <input className="input" placeholder="Zip" value={newAddr.zip} onChange={(e) => setNewAddr({ ...newAddr, zip: e.target.value })} />
+                  <div className="row gap8" style={{ gridColumn: "span 4" }}>
+                    <label className="row gap6 small">
+                      <input type="radio" checked={newAddr.type === "residential"} onChange={() => setNewAddr({ ...newAddr, type: "residential" })} /> Residential
+                    </label>
+                    <label className="row gap6 small">
+                      <input type="radio" checked={newAddr.type === "commercial"} onChange={() => setNewAddr({ ...newAddr, type: "commercial" })} /> Commercial
+                    </label>
+                    <span className="grow" />
+                    <button className="btn btn-outline btn-sm" onClick={() => setNewAddr(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      className="btn btn-navy btn-sm"
+                      disabled={!newAddr.street.trim()}
+                      onClick={() => {
+                        if (!c.address.street) setNow({ address: { street: newAddr.street, city: newAddr.city, state: newAddr.state, zip: newAddr.zip, country: newAddr.country }, type: newAddr.type });
+                        else setNow({ extraAddresses: [...(c.extraAddresses ?? []), newAddr] });
+                        setNewAddr(null);
+                      }}
+                    >
+                      Save Address
+                    </button>
+                  </div>
+                </div>
+              )}
+              <button
+                className="row gap12"
+                style={{ height: 46, padding: "0 12px", width: "100%", background: "#fff", borderRadius: 6, fontWeight: 600, fontSize: 15, color: "#2e3a4c" }}
+                onClick={() => (c.address.street ? setNewAddr({ id: "a" + uid(), type: "residential", street: "", city: "", state: c.address.state || "Pennsylvania", zip: "", country: "United States" }) : setAddingAddr(true))}
+              >
                 <CirclePlus size={20} strokeWidth={1.6} /> Add a new address
               </button>
             </div>
@@ -598,10 +731,48 @@ export function ContactDetail() {
               <div style={{ padding: "12px 12px 10px" }}>
                 <div className="row gap8" style={{ fontSize: 16, fontWeight: 600, color: "#2e3a4c" }}>
                   <MI name="people_alt" outlined size={20} /> Additional Contacts
+                  {(c.additional?.length ?? 0) > 0 && <span className="count">{c.additional!.length}</span>}
                 </div>
-                <div style={{ textAlign: "center", fontSize: 13, color: "#5b6270", marginTop: 6 }}>Other people at this customer — a property manager, a tenant, a spouse.</div>
+                {(c.additional?.length ?? 0) === 0 && <div style={{ textAlign: "center", fontSize: 13, color: "#5b6270", marginTop: 6 }}>Other people at this customer — a property manager, a tenant, a spouse.</div>}
               </div>
-              <button className="row gap12" style={{ height: 46, padding: "0 12px", width: "100%", background: "#fff", fontWeight: 600, fontSize: 15, color: "#2e3a4c" }} onClick={() => toast("Additional contacts coming soon")}>
+              {(c.additional ?? []).map((p) => (
+                <div key={p.id} className="row gap10" style={{ minHeight: 52, padding: "6px 12px", background: "#fff", borderTop: "1px solid #eceef2" }}>
+                  <span style={{ width: 32, height: 32, borderRadius: "50%", background: "#d6d9df", display: "grid", placeItems: "center", fontSize: 11, fontWeight: 700 }}>{initials(p.name)}</span>
+                  <span className="grow">
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>
+                      {p.name} {p.role && <span className="chip chip-gray" style={{ height: 18, fontSize: 10.5 }}>{p.role}</span>}
+                    </div>
+                    <div className="tiny muted">{[p.phone, p.email].filter(Boolean).join(" · ")}</div>
+                  </span>
+                  <button onClick={() => setNow({ additional: (c.additional ?? []).filter((x) => x.id !== p.id) })} aria-label="Remove contact">
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+              {person && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, background: "#fff", padding: 12, borderTop: "1px solid #eceef2" }}>
+                  <input className="input" autoFocus placeholder="Full name" value={person.name} onChange={(e) => setPerson({ ...person, name: e.target.value })} />
+                  <input className="input" placeholder="Role (e.g. Tenant, Spouse)" value={person.role} onChange={(e) => setPerson({ ...person, role: e.target.value })} />
+                  <input className="input" placeholder="Phone" value={person.phone} onChange={(e) => setPerson({ ...person, phone: e.target.value })} />
+                  <input className="input" placeholder="Email" value={person.email} onChange={(e) => setPerson({ ...person, email: e.target.value })} />
+                  <div className="row gap8" style={{ gridColumn: "span 2", justifyContent: "flex-end" }}>
+                    <button className="btn btn-outline btn-sm" onClick={() => setPerson(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      className="btn btn-navy btn-sm"
+                      disabled={!person.name.trim()}
+                      onClick={() => {
+                        setNow({ additional: [...(c.additional ?? []), person] });
+                        setPerson(null);
+                      }}
+                    >
+                      Save Contact
+                    </button>
+                  </div>
+                </div>
+              )}
+              <button className="row gap12" style={{ height: 46, padding: "0 12px", width: "100%", background: "#fff", fontWeight: 600, fontSize: 15, color: "#2e3a4c", borderTop: "1px solid #eceef2" }} onClick={() => setPerson({ id: "p" + uid(), name: "", role: "", phone: "", email: "" })}>
                 <CirclePlus size={20} strokeWidth={1.6} /> Add a new contact
               </button>
             </div>
@@ -613,12 +784,44 @@ export function ContactDetail() {
               <div className="hcard-head" style={{ height: 44 }}>
                 <MI name="attach_file" size={20} style={{ transform: "rotate(45deg)" }} />
                 <span className="grow">Attachments</span>
-                <button className="btn btn-navy btn-xs" style={{ height: 30, fontWeight: 700, fontSize: 13.5 }} onClick={() => toast("Attachment upload coming soon")}>
+                <button className="btn btn-navy btn-xs" style={{ height: 30, fontWeight: 700, fontSize: 13.5 }} onClick={() => attachRef.current?.click()}>
                   <MI name="attachment" size={17} /> Add Attachment
                 </button>
+                <input
+                  ref={attachRef}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={async (e) => {
+                    const files = [...(e.target.files ?? [])];
+                    const metas = await Promise.all(files.map(saveFile));
+                    setNow({ attachments: [...(c.attachments ?? []), ...metas] });
+                    toast(`${metas.length} file${metas.length === 1 ? "" : "s"} attached`);
+                    e.target.value = "";
+                  }}
+                />
               </div>
-              <div className="hcard-body" style={{ padding: "12px 14px", fontSize: 13 }}>
-                No attachments added
+              <div className="hcard-body" style={{ padding: (c.attachments?.length ?? 0) ? "4px 10px" : "12px 14px", fontSize: 13 }}>
+                {(c.attachments?.length ?? 0) === 0
+                  ? "No attachments added"
+                  : c.attachments!.map((f) => (
+                      <div key={f.id} className="row gap10" style={{ height: 40, borderBottom: "1px solid #eceef2" }}>
+                        <MI name={f.type.startsWith("image/") ? "image" : f.type === "application/pdf" ? "picture_as_pdf" : "description"} outlined size={18} />
+                        <button className="grow ellipsis link" style={{ textAlign: "left" }} onClick={() => openFile(f.id)}>
+                          {f.name}
+                        </button>
+                        <span className="tiny muted">{fileSize(f.size)}</span>
+                        <button
+                          onClick={() => {
+                            deleteFile(f.id);
+                            setNow({ attachments: c.attachments!.filter((x) => x.id !== f.id) });
+                          }}
+                          aria-label="Remove file"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
               </div>
             </div>
             <div className="hcard">

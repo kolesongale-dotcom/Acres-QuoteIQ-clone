@@ -4,8 +4,8 @@ import { useNavigate } from "react-router-dom";
 import { CompanyLogo } from "../components/Shell";
 import { Menu, MI, Modal, ModalClose, SelectBox, usePopover, useToast } from "../components/ui";
 import { BRAND } from "../lib/brand";
-import { contactName, contactPerson, docTotals, invoiceBalance, invoicePaid, invoiceStatus, invoiceTotal, jobStatus, setupProgress, todayISO, type SetupStep } from "../lib/derive";
-import { fullAddress, MON, mdy, money, moneyPlain, parseLocal } from "../lib/format";
+import { contactName, contactPerson, docTotals, inRange, invoiceBalance, invoiceStatus, invoiceTotal, jobStatus, RANGE_KEYS, setupProgress, todayISO, type SetupStep } from "../lib/derive";
+import { fullAddress, MON, mdy, money, moneyPlain, parseLocal, ymd } from "../lib/format";
 import { hasFeature } from "../lib/plans";
 import { update, useDB } from "../lib/store";
 
@@ -183,9 +183,29 @@ function WCard({ icon, title, right, children, style, bodyStyle, locked }: { ico
   );
 }
 
-const Range = ({ value }: { value: string }) => (
-  <SelectBox value={value} options={["Last 7 Days", "Last 30 Days", "This Month", "This Year", "This Year (YTD)", "All Time"]} onChange={() => {}} style={{ height: 30, fontSize: 12.5, padding: "0 10px", borderRadius: 6 }} />
+const Range = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
+  <SelectBox value={value} options={RANGE_KEYS} onChange={onChange} style={{ height: 30, fontSize: 12.5, padding: "0 10px", borderRadius: 6 }} />
 );
+
+/** Bars for a revenue chart: one per day for short ranges, one per month for long ones. */
+function revenueBars(payments: { date: string; amount: number }[], range: string) {
+  const now = new Date();
+  const dayBars = (from: Date, n: number) =>
+    Array.from({ length: n }, (_, k) => {
+      const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + k);
+      const key = ymd(d);
+      return { label: `${MON[d.getMonth()]} ${d.getDate()}`, v: payments.filter((p) => p.date === key).reduce((s, p) => s + p.amount, 0) };
+    });
+  if (range === "Last 7 Days") return dayBars(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6), 7);
+  if (range === "Last 30 Days") return dayBars(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29), 30);
+  if (range === "This Month") return dayBars(new Date(now.getFullYear(), now.getMonth(), 1), now.getDate());
+  if (range === "Last Month") {
+    const f = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return dayBars(f, new Date(now.getFullYear(), now.getMonth(), 0).getDate());
+  }
+  const y = range === "Last Year" ? now.getFullYear() - 1 : now.getFullYear();
+  return Array.from({ length: 12 }, (_, m) => ({ label: MON[m], v: payments.filter((p) => (range === "All Time" || parseLocal(p.date).getFullYear() === y) && parseLocal(p.date).getMonth() === m).reduce((s, p) => s + p.amount, 0) }));
+}
 
 function Donut({ parts, size = 120 }: { parts: { v: number; c: string }[]; size?: number }) {
   const total = parts.reduce((s, p) => s + p.v, 0) || 1;
@@ -224,10 +244,20 @@ export function Dashboard() {
     return () => window.clearInterval(t);
   }, []);
 
+  const [rSales, setRSales] = useState("This Year (YTD)");
+  const [rRev, setRRev] = useState("Last 30 Days");
+  const [rPL, setRPL] = useState("This Month");
+  const [rExp, setRExp] = useState("This Year (YTD)");
+  const [rType, setRType] = useState("Last 30 Days");
+  const [rSvc, setRSvc] = useState("Last 30 Days");
+  const [rLeads, setRLeads] = useState("Last 30 Days");
+  const [rHub, setRHub] = useState("Last 30 Days");
+
   const year = new Date().getFullYear();
   const payments = db.invoices.flatMap((i) => i.payments.map((p) => ({ ...p, invoice: i })));
-  const ytdSales = payments.filter((p) => parseLocal(p.date).getFullYear() === year).reduce((s, p) => s + p.amount, 0);
-  const lastYear = payments.filter((p) => parseLocal(p.date).getFullYear() === year - 1).reduce((s, p) => s + p.amount, 0);
+  const sumPay = (r: string) => payments.filter((p) => inRange(p.date, r)).reduce((s, p) => s + p.amount, 0);
+  const ytdSales = sumPay(rSales);
+  const lastYear = rSales.startsWith("This Year") ? payments.filter((p) => parseLocal(p.date).getFullYear() === year - 1).reduce((s, p) => s + p.amount, 0) : 0;
   const unpaid = db.invoices.filter((i) => !i.subscription && invoiceStatus(i) !== "Paid");
   const unpaidSorted = useMemo(() => {
     const list = unpaid.filter((i) => {
@@ -246,26 +276,24 @@ export function Dashboard() {
   const closeRatio = estimatesSent.length ? (won.length / estimatesSent.length) * 100 : 0;
   const paidInvoices = db.invoices.filter((i) => invoiceStatus(i) === "Paid" && !i.subscription);
   const avgTicket = paidInvoices.length ? paidInvoices.reduce((s, i) => s + invoiceTotal(i), 0) / paidInvoices.length : 0;
-  const expensesYTD = db.expenses.filter((x) => parseLocal(x.date).getFullYear() === year);
+  const expIn = (r: string) => db.expenses.filter((x) => inRange(x.date, r));
+  const expYear = rExp === "Last Year" ? year - 1 : year;
+  const expensesYTD = expIn(rExp);
   const expTotal = expensesYTD.reduce((s, x) => s + x.amount, 0);
-  const byMonth = Array.from({ length: 12 }, (_, m) => expensesYTD.filter((x) => parseLocal(x.date).getMonth() === m).reduce((s, x) => s + x.amount, 0));
-  const expByType = db.expenseTypes.map((t) => ({ t, v: expensesYTD.filter((x) => x.type === t).reduce((s, x) => s + x.amount, 0) })).filter((x) => x.v > 0);
-  const revMonths = Array.from({ length: 30 }, (_, k) => {
-    const d = new Date();
-    d.setDate(d.getDate() - 29 + k);
-    const key = d.toISOString().slice(0, 10);
-    return payments.filter((p) => p.date === key).reduce((s, p) => s + p.amount, 0);
-  });
-  const rev30 = revMonths.reduce((s, v) => s + v, 0);
+  const byMonth = Array.from({ length: 12 }, (_, m) => expensesYTD.filter((x) => parseLocal(x.date).getMonth() === m && (rExp === "All Time" || parseLocal(x.date).getFullYear() === expYear)).reduce((s, x) => s + x.amount, 0));
+  const expByType = db.expenseTypes.map((t) => ({ t, v: expIn(rType).filter((x) => x.type === t).reduce((s, x) => s + x.amount, 0) })).filter((x) => x.v > 0);
+  const revBars = revenueBars(payments, rRev);
+  const revTotal = revBars.reduce((s, b) => s + b.v, 0);
   const salesBySvc = (() => {
     const m = new Map<string, number>();
-    db.jobs.filter((j) => j.done).forEach((j) => j.items.forEach((i) => m.set(i.name, (m.get(i.name) ?? 0) + (i.flatRate || i.unitPrice * i.qty))));
+    db.jobs.filter((j) => j.done && j.start && inRange(j.start, rSvc)).forEach((j) => j.items.forEach((i) => m.set(i.name, (m.get(i.name) ?? 0) + (i.flatRate || i.unitPrice * i.qty))));
     return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   })();
-  const leadCounts = db.leadSources.map((s) => ({ s, n: db.contacts.filter((c) => c.leadSource === s).length })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n);
+  const leadCounts = db.leadSources.map((s) => ({ s, n: db.contacts.filter((c) => c.leadSource === s && inRange(c.createdAt, rLeads)).length })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n);
   const totalLeads = leadCounts.reduce((s, x) => s + x.n, 0);
   const todaysJobs = db.jobs.filter((j) => jobStatus(j, db) === "Today");
-  const gross = paidInvoices.reduce((s, i) => s + invoicePaid(i), 0);
+  const gross = sumPay(rPL);
+  const plExpenses = expIn(rPL).reduce((s, x) => s + x.amount, 0);
 
   const menuItems = (id: string) => {
     const inv = db.invoices.find((i) => i.id === id)!;
@@ -426,12 +454,18 @@ export function Dashboard() {
           {/* left column stack */}
           <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
             <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 179px", gap: 9 }}>
-              <WCard icon="trending_up" title="YTD Sales" right={<Range value="This Year" />}>
+              <WCard icon="trending_up" title="YTD Sales" right={<Range value={rSales} onChange={setRSales} />}>
                 <div style={{ padding: "14px 16px" }}>
                   <div style={{ fontSize: 26, fontWeight: 700 }}>{money(ytdSales)}</div>
                   <div className="row gap6 small" style={{ marginTop: 4 }}>
-                    <span className="chip chip-paid">{lastYear ? `${Math.round(((ytdSales - lastYear) / lastYear) * 100)}%` : "↑ 100%"}</span>
-                    <span className="muted">from last year</span>
+                    {rSales.startsWith("This Year") ? (
+                      <>
+                        <span className="chip chip-paid">{lastYear ? `${Math.round(((ytdSales - lastYear) / lastYear) * 100)}%` : "↑ 100%"}</span>
+                        <span className="muted">from last year</span>
+                      </>
+                    ) : (
+                      <span className="muted">{payments.filter((p) => inRange(p.date, rSales)).length} payments · {rSales}</span>
+                    )}
                   </div>
                   <button className="btn btn-outline btn-sm" style={{ marginTop: 12 }} onClick={() => setAskOpen("Revenue")}>
                     View Chart
@@ -448,14 +482,18 @@ export function Dashboard() {
               </WCard>
             </div>
 
-            <WCard icon="insights" title="Revenue Flow" right={<Range value="Last 30 Days" />} locked={locked} style={{ height: 330 }}>
+            <WCard icon="insights" title="Revenue Flow" right={<Range value={rRev} onChange={setRRev} />} locked={locked} style={{ height: 330 }}>
               <div style={{ padding: "14px 16px", height: "100%", display: "flex", flexDirection: "column" }}>
-                <div style={{ fontSize: 24, fontWeight: 700 }}>{money(rev30)}</div>
-                <div className="small muted">Total Revenue · Last 30 days</div>
+                <div style={{ fontSize: 24, fontWeight: 700 }}>{money(revTotal)}</div>
+                <div className="small muted">Total Revenue · {rRev}</div>
                 <div className="row" style={{ alignItems: "flex-end", gap: 4, flex: 1, marginTop: 14 }}>
-                  {revMonths.map((v, k) => (
-                    <div key={k} style={{ flex: 1, height: `${Math.max(3, (v / Math.max(1, ...revMonths)) * 100)}%`, background: v ? "var(--navy)" : "#e8ebf1", borderRadius: 3 }} />
+                  {revBars.map((b, k) => (
+                    <div key={k} title={`${b.label}: ${money(b.v)}`} style={{ flex: 1, height: `${Math.max(3, (b.v / Math.max(1, ...revBars.map((x) => x.v))) * 100)}%`, background: b.v ? "var(--navy)" : "#e8ebf1", borderRadius: 3 }} />
                   ))}
+                </div>
+                <div className="row tiny muted" style={{ justifyContent: "space-between", marginTop: 4 }}>
+                  <span>{revBars[0]?.label}</span>
+                  <span>{revBars[revBars.length - 1]?.label}</span>
                 </div>
               </div>
             </WCard>
@@ -467,12 +505,12 @@ export function Dashboard() {
                   <div className="tiny muted">YTD Average Ticket</div>
                 </div>
               </WCard>
-              <WCard icon="balance" title="Profit & Loss" right={<Range value="This Month" />} locked={locked} style={{ height: 160 }}>
+              <WCard icon="balance" title="Profit & Loss" right={<Range value={rPL} onChange={setRPL} />} locked={locked} style={{ height: 160 }}>
                 <div className="row" style={{ padding: "14px 16px", gap: 24 }}>
                   {[
-                    ["Net Profit", gross - expTotal],
+                    ["Net Profit", gross - plExpenses],
                     ["Gross Sales", gross],
-                    ["Expenses", expTotal],
+                    ["Expenses", plExpenses],
                   ].map(([l, v]) => (
                     <div key={l as string}>
                       <div style={{ fontSize: 18, fontWeight: 700 }}>{money(v as number)}</div>
@@ -483,7 +521,7 @@ export function Dashboard() {
               </WCard>
             </div>
 
-            <WCard icon="account_balance_wallet" title="YTD Expenses" right={<Range value="This Year (YTD)" />} locked={locked} style={{ height: 360 }}>
+            <WCard icon="account_balance_wallet" title="YTD Expenses" right={<Range value={rExp} onChange={setRExp} />} locked={locked} style={{ height: 360 }}>
               <div style={{ padding: "14px 16px" }}>
                 <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 10 }}>{money(expTotal)}</div>
                 {byMonth.map((v, m) => (
@@ -503,7 +541,7 @@ export function Dashboard() {
             </WCard>
 
             <div style={{ display: "grid", gridTemplateColumns: "minmax(0,3fr) minmax(0,4fr)", gap: 9 }}>
-              <WCard icon="source" title="Leads By Source" right={<Range value="Last 30 Days" />} locked={locked} style={{ height: 318 }}>
+              <WCard icon="source" title="Leads By Source" right={<Range value={rLeads} onChange={setRLeads} />} locked={locked} style={{ height: 318 }}>
                 <div className="row gap16" style={{ padding: 16 }}>
                   <div style={{ position: "relative" }}>
                     <Donut parts={leadCounts.map((x, k) => ({ v: x.n, c: PALETTE[k % PALETTE.length] }))} />
@@ -528,12 +566,12 @@ export function Dashboard() {
                   </div>
                 </div>
               </WCard>
-              <WCard icon="group_add" title="Lead Hub" right={<Range value="Last 30 Days" />} locked={locked} style={{ height: 318 }}>
+              <WCard icon="group_add" title="Lead Hub" right={<Range value={rHub} onChange={setRHub} />} locked={locked} style={{ height: 318 }}>
                 <div style={{ padding: "8px 16px" }}>
                   {[
-                    ["Open Estimates", db.estimates.filter((e) => e.status === "open").length, "Follow Up", "/crm/estimates"],
-                    ["Accepted Estimates", db.estimates.filter((e) => e.status === "accepted").length, "Schedule", "/calendar"],
-                    ["Unpaid Invoices", unpaid.length, "Collect", "/crm/invoices"],
+                    ["Open Estimates", db.estimates.filter((e) => e.status === "open" && inRange(e.date, rHub)).length, "Follow Up", "/crm/estimates?tab=Open"],
+                    ["Accepted Estimates", db.estimates.filter((e) => e.status === "accepted" && inRange(e.date, rHub)).length, "Schedule", "/crm/estimates?tab=Schedule"],
+                    ["Unpaid Invoices", unpaid.filter((i) => inRange(i.date, rHub)).length, "Collect", "/crm/invoices"],
                   ].map(([l, n, b, to]) => (
                     <div key={l as string} className="row" style={{ height: 64, borderBottom: "1px solid #eceef2", gap: 12 }}>
                       <span style={{ fontSize: 22, fontWeight: 700, width: 34 }}>{n}</span>
@@ -639,10 +677,11 @@ export function Dashboard() {
                 </div>
               </div>
             </WCard>
-            <WCard icon="wallet" title="Expense By Type" right={<Range value="Last 30 Days" />} locked={locked} style={{ height: 300 }}>
+            <WCard icon="wallet" title="Expense By Type" right={<Range value={rType} onChange={setRType} />} locked={locked} style={{ height: 300 }}>
               <div className="row gap16" style={{ padding: 16 }}>
                 <Donut parts={expByType.map((x, k) => ({ v: x.v, c: PALETTE[k % PALETTE.length] }))} />
                 <div className="grow">
+                  {!expByType.length && <div className="small muted">No expenses in this period</div>}
                   {expByType.slice(0, 7).map((x, k) => (
                     <div key={x.t} className="row gap8" style={{ height: 24, fontSize: 12.5 }}>
                       <span className="status-dot" style={{ background: PALETTE[k % PALETTE.length] }} />
@@ -653,10 +692,11 @@ export function Dashboard() {
                 </div>
               </div>
             </WCard>
-            <WCard icon="category" title="Sales By Service" right={<Range value="Last 30 Days" />} locked={locked} style={{ height: 300 }}>
+            <WCard icon="category" title="Sales By Service" right={<Range value={rSvc} onChange={setRSvc} />} locked={locked} style={{ height: 300 }}>
               <div className="row gap16" style={{ padding: 16 }}>
                 <Donut parts={salesBySvc.map(([, v], k) => ({ v, c: PALETTE[k % PALETTE.length] }))} />
                 <div className="grow">
+                  {!salesBySvc.length && <div className="small muted">No completed jobs in this period</div>}
                   {salesBySvc.map(([n, v], k) => (
                     <div key={n} className="row gap8" style={{ height: 24, fontSize: 12.5 }}>
                       <span className="status-dot" style={{ background: PALETTE[k % PALETTE.length] }} />

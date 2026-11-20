@@ -8,6 +8,7 @@ import { mdy } from "../lib/format";
 import { hasFeature, minPlanFor, PLANS, type Feature } from "../lib/plans";
 import { getDB, resetDB, update, useDB } from "../lib/store";
 import type { DB } from "../lib/types";
+import { AutoJobTimer, BusinessHours, CalendarTemplates, CallingTexting, EstimateDefaults, InvoiceDefaults, MessageTemplates, NotificationPrefs, Packages, ProposalPlus, ServiceCategories, TextSetting, ThemeSetting, UsersPermissions, WhatsNew } from "./SettingsPanels";
 
 interface Card {
   key: string;
@@ -275,8 +276,6 @@ function SettingDetail({ g, c }: { g: Group; c: Card }) {
   const toast = useToast();
   const [co, setCo] = useState(db.company);
   const [user, setUser] = useState(db.user);
-  const [terms, setTerms] = useState(() => localStorage.getItem("acres-terms") ?? "1. A 30% deposit is due when the estimate is accepted. The balance is due upon completion.\n2. Customer will remove small items and wall hangings before work begins.\n3. Color changes after paint is purchased may incur additional charges.\n4. Workmanship is warrantied for 2 years from the completion date.");
-  const [footer, setFooter] = useState(() => localStorage.getItem("acres-footer") ?? `Thank you for choosing ${db.company.name}! Fully insured.`);
   const [confirmReset, setConfirmReset] = useState(false);
   const locked = c.feature && !hasFeature(db.plan.name, c.feature);
   const field = (label: string, value: string, onChange: (v: string) => void, span = 1) => (
@@ -390,38 +389,39 @@ function SettingDetail({ g, c }: { g: Group; c: Card }) {
           </div>
         );
       case "terms-conditions":
-        return (
-          <div className="card" style={{ padding: 20 }}>
-            <textarea className="textarea" style={{ minHeight: 200 }} value={terms} onChange={(e) => setTerms(e.target.value)} />
-            <button
-              className="btn btn-navy"
-              style={{ marginTop: 12 }}
-              onClick={() => {
-                localStorage.setItem("acres-terms", terms);
-                update((d) => void (d.setup.contract = true));
-                toast("Terms saved");
-              }}
-            >
-              Save Terms
-            </button>
-          </div>
-        );
+        return <TextSetting k="terms" rows={10} help="Printed at the bottom of every estimate, above the signature line." onSaved={() => update((d) => void (d.setup.contract = true))} />;
       case "pdf-footer":
-        return (
-          <div className="card" style={{ padding: 20 }}>
-            <textarea className="textarea" value={footer} onChange={(e) => setFooter(e.target.value)} />
-            <button
-              className="btn btn-navy"
-              style={{ marginTop: 12 }}
-              onClick={() => {
-                localStorage.setItem("acres-footer", footer);
-                toast("Footer saved");
-              }}
-            >
-              Save Footer
-            </button>
-          </div>
-        );
+        return <TextSetting k="pdfFooter" rows={4} help="Printed at the bottom of every estimate and invoice unless the document has its own footer." />;
+      case "contacts":
+        return <TextSetting k="contactNotesTemplate" rows={5} help="Pre-fills the Notes field when you create a new contact." />;
+      case "business-hours":
+        return <BusinessHours />;
+      case "message-templates":
+        return <MessageTemplates />;
+      case "client-portal-template":
+        return <MessageTemplates only="portal" />;
+      case "proposal":
+        return <ProposalPlus />;
+      case "packages":
+        return <Packages />;
+      case "notifications":
+        return <NotificationPrefs />;
+      case "auto-job-timer":
+        return <AutoJobTimer />;
+      case "calling-texting":
+        return <CallingTexting />;
+      case "calendar-templates":
+        return <CalendarTemplates />;
+      case "users-permissions":
+        return <UsersPermissions />;
+      case "theme":
+        return <ThemeSetting />;
+      case "whats-new":
+        return <WhatsNew />;
+      case "estimate-settings":
+        return <EstimateDefaults />;
+      case "invoice-settings":
+        return <InvoiceDefaults />;
       case "lead-sources":
         return <ListEditor items={db.leadSources} onChange={(v) => update((d) => void (d.leadSources = v))} placeholder="New lead source" />;
       case "expense-types":
@@ -445,40 +445,19 @@ function SettingDetail({ g, c }: { g: Group; c: Card }) {
         );
       }
       case "services":
-      case "service-categories":
         return (
           <button className="btn btn-navy" onClick={() => nav("/crm/price-book")}>
             Open Price Book
           </button>
         );
+      case "service-categories":
+        return <ServiceCategories />;
       case "review-multiplier":
         return (
           <button className="btn btn-navy" onClick={() => nav("/marketing/review-multiplier")}>
             Open Review Multiplier
           </button>
         );
-      case "estimate-settings":
-      case "invoice-settings": {
-        const k = c.key === "estimate-settings" ? "estimate" : "invoice";
-        return (
-          <div className="card" style={{ padding: 20 }}>
-            <label className="small bold">
-              Next {k} number
-              <input
-                className="input"
-                type="number"
-                style={{ marginTop: 6, width: 200, display: "block" }}
-                value={db.counters[k]}
-                onChange={(e) => update((d) => void (d.counters[k] = Number(e.target.value)))}
-              />
-            </label>
-            <label className="small bold" style={{ display: "block", marginTop: 14 }}>
-              Next job number
-              <input className="input" type="number" style={{ marginTop: 6, width: 200, display: "block" }} value={db.counters.job} onChange={(e) => update((d) => void (d.counters.job = Number(e.target.value)))} />
-            </label>
-          </div>
-        );
-      }
       case "exports":
         return (
           <div className="card" style={{ padding: 20 }}>

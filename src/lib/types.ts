@@ -8,6 +8,27 @@ export interface Address {
   country: string;
 }
 
+export interface SiteAddress extends Address {
+  id: string;
+  type: ContactType;
+}
+
+export interface FileMeta {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  addedAt: string;
+}
+
+export interface PersonRef {
+  id: string;
+  name: string;
+  role: string;
+  phone: string;
+  email: string;
+}
+
 export interface Contact {
   id: string;
   firstName: string;
@@ -18,6 +39,10 @@ export interface Contact {
   email: string;
   phone: string;
   address: Address;
+  extraAddresses?: SiteAddress[];
+  additional?: PersonRef[];
+  attachments?: FileMeta[];
+  photoId?: string;
   leadSource: string;
   notes: string;
   tags: string[];
@@ -26,6 +51,7 @@ export interface Contact {
   emailSmsAutomation: boolean;
   agreedToMarketing: boolean;
   overrideTax: boolean;
+  taxRate?: number;
   createdAt: string;
 }
 
@@ -40,6 +66,12 @@ export interface Service {
   description?: string;
 }
 
+export interface Package {
+  id: string;
+  name: string;
+  items: { name: string; unitPrice: number; qty: number; flatRate: number }[];
+}
+
 export interface LineItem {
   id: string;
   name: string;
@@ -48,6 +80,13 @@ export interface LineItem {
   qty: number;
   flatRate: number;
   hourly?: boolean;
+  section?: boolean;
+}
+
+export interface Material {
+  id: string;
+  name: string;
+  cost: number;
 }
 
 export interface Adjust {
@@ -58,6 +97,13 @@ export interface Adjust {
 export interface LogEntry {
   at: string;
   text: string;
+}
+
+export interface TimeEntry {
+  id: string;
+  start: string;
+  end: string;
+  who: string;
 }
 
 export interface Job {
@@ -76,6 +122,11 @@ export interface Job {
   report: string;
   chemicals: string;
   createdAt: string;
+  serviceAddress?: Address;
+  timeEntries?: TimeEntry[];
+  timerStart?: string;
+  seriesId?: string;
+  attachments?: FileMeta[];
 }
 
 export type EstimateStatus = "draft" | "open" | "accepted" | "declined" | "paid" | "archived";
@@ -88,10 +139,14 @@ export interface Estimate {
   kind: "Standard Estimate" | "Quick Estimate";
   status: EstimateStatus;
   changeOrder: boolean;
+  parentId?: string;
+  applied?: boolean;
   date: string;
   expiration: string | null;
   po: string;
   items: LineItem[];
+  materials?: Material[];
+  showMaterials?: boolean;
   discount: Adjust;
   tax: Adjust;
   convenienceFee: number;
@@ -100,6 +155,8 @@ export interface Estimate {
   clientMessage: string;
   scopeOfWork: string;
   footer: string;
+  proposal?: { enabled: boolean; intro: string };
+  serviceAddress?: Address;
   createdBy: string;
   comments: string[];
   log: LogEntry[];
@@ -112,6 +169,8 @@ export interface Payment {
   method: "Card" | "Cash" | "Check" | "ACH" | "Other";
   note?: string;
 }
+
+export type Interval = "Weekly" | "Monthly" | "Quarterly" | "Yearly";
 
 export interface Invoice {
   id: string;
@@ -129,7 +188,9 @@ export interface Invoice {
   convenienceFee: number;
   payments: Payment[];
   tip: number;
-  subscription?: { interval: "Weekly" | "Monthly" | "Quarterly" | "Yearly"; nextDate: string };
+  subscription?: { interval: Interval; nextDate: string; active?: boolean };
+  fromSubscription?: string;
+  serviceAddress?: Address;
   sent: { email?: string; text?: string };
   clientMessage: string;
   footer: string;
@@ -146,7 +207,9 @@ export interface Expense {
   description: string;
   vendor: string;
   jobId?: string;
-  recurring?: "Weekly" | "Monthly" | "Quarterly" | "Yearly";
+  recurring?: Interval;
+  nextDate?: string;
+  fromRecurring?: string;
 }
 
 export interface CalEvent {
@@ -191,6 +254,46 @@ export interface SetupFlags {
   dismissed: boolean;
 }
 
+export interface TeamMember {
+  id: string;
+  name: string;
+  role: "Owner" | "Admin" | "Office" | "Field Crew";
+  email: string;
+  phone: string;
+  color: string;
+  login: boolean;
+  permissions: string[];
+}
+
+export interface Crew {
+  id: string;
+  name: string;
+  memberIds: string[];
+}
+
+export type TemplateKey = "estimate" | "invoice" | "reminder" | "onTheWay" | "confirmation" | "portal";
+
+export interface DayHours {
+  open: boolean;
+  from: string;
+  to: string;
+}
+
+export interface Settings {
+  businessHours: DayHours[];
+  terms: string;
+  pdfFooter: string;
+  proposal: { about: string; whyUs: string; warranty: string; testimonials: string };
+  estimateDefaults: { expirationDays: number; depositPct: number; message: string };
+  invoiceDefaults: { terms: string; message: string };
+  templates: Record<TemplateKey, { subject: string; body: string; sms: string }>;
+  notifications: Record<string, boolean>;
+  autoJobTimer: boolean;
+  callingMode: "phone" | "clientHub";
+  calendarTemplates: { id: string; title: string; minutes: number; notes: string }[];
+  contactNotesTemplate: string;
+}
+
 export interface DB {
   version: number;
   company: Company;
@@ -198,14 +301,19 @@ export interface DB {
   plan: { name: string; trial: boolean; renews: string };
   leadSources: string[];
   expenseTypes: string[];
+  categories: string[];
   contacts: Contact[];
   services: Service[];
+  packages: Package[];
   jobs: Job[];
   estimates: Estimate[];
   invoices: Invoice[];
   expenses: Expense[];
   events: CalEvent[];
   notifications: Notification[];
+  team: TeamMember[];
+  crews: Crew[];
+  settings: Settings;
   setup: SetupFlags;
   counters: { job: number; estimate: number; invoice: number };
 }

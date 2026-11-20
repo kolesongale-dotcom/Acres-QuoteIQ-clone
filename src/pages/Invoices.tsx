@@ -1,9 +1,10 @@
 import { CalendarDays, ChevronDown, CircleCheck, Columns3, Download, Mail, MessageSquare, Plus, RefreshCw, Send, Tag, User } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Empty, Menu, MI, PagerNumbered, SearchBox, SortIcon, usePopover, useToast } from "../components/ui";
+import { SendDialog } from "../components/SendDialog";
+import { Empty, Menu, MI, Modal, ModalClose, PagerNumbered, SearchBox, SortIcon, usePopover, useToast } from "../components/ui";
 import { contactName, invoiceBalance, invoicePaid, invoiceStatus, invoiceTotal, todayISO } from "../lib/derive";
-import { mdy, money, parseLocal, uid } from "../lib/format";
+import { addInterval, mdy, money, parseLocal, uid } from "../lib/format";
 import { getDB, nextNumber, update, useDB } from "../lib/store";
 import type { Invoice } from "../lib/types";
 import { download } from "./Contacts";
@@ -35,6 +36,78 @@ export function duplicateInvoice(inv: Invoice) {
   return number;
 }
 
+/** Splits an invoice's open balance into equal monthly installment invoices; the original keeps installment 1. */
+function PaymentPlanDialog({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
+  const toast = useToast();
+  const [count, setCount] = useState(3);
+  const [start, setStart] = useState(todayISO());
+  const balance = invoiceBalance(inv);
+  const each = Math.floor((balance / count) * 100) / 100;
+  const last = Math.round((balance - each * (count - 1)) * 100) / 100;
+  return (
+    <Modal onClose={onClose} width={420}>
+      <div style={{ padding: 22 }}>
+        <ModalClose onClose={onClose} />
+        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>Create Payment Plan</div>
+        <div className="small muted" style={{ marginBottom: 16 }}>
+          Split the {money(balance)} balance on invoice {inv.number} into monthly installments.
+        </div>
+        <div className="row gap10">
+          <label className="small bold grow">
+            Installments
+            <select className="input" style={{ marginTop: 6 }} value={count} onChange={(e) => setCount(Number(e.target.value))}>
+              {[2, 3, 4, 6, 9, 12].map((n) => (
+                <option key={n} value={n}>
+                  {n} payments
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="small bold grow">
+            First due date
+            <input className="input" type="date" style={{ marginTop: 6 }} value={start} onChange={(e) => setStart(e.target.value)} />
+          </label>
+        </div>
+        <div style={{ background: "#f2f5fa", borderRadius: 8, padding: 10, marginTop: 12 }}>
+          {Array.from({ length: count }, (_, k) => (
+            <div key={k} className="row small" style={{ height: 24 }}>
+              <span className="grow">
+                Installment {k + 1} · due {mdy(addInterval(start, "Monthly", k))}
+              </span>
+              <b>{money(k === count - 1 ? last : each)}</b>
+            </div>
+          ))}
+        </div>
+        <button
+          className="btn btn-navy btn-block"
+          style={{ height: 42, marginTop: 16 }}
+          onClick={() => {
+            update((d) => {
+              const orig = d.invoices.find((x) => x.id === inv.id)!;
+              const paid = invoicePaid(orig);
+              const label = (k: number) => `Installment ${k + 1} of ${count} · invoice ${orig.number}`;
+              for (let k = 1; k < count; k++) {
+                const due = addInterval(start, "Monthly", k);
+                d.invoices.unshift({ ...structuredClone(orig), id: "i" + uid(), number: d.counters.invoice++, date: due, created: todayISO(), dueDate: due, terms: "Due Upon Receipt", items: [{ id: uid(), name: label(k), unitPrice: 0, qty: 1, flatRate: k === count - 1 ? last : each }], discount: { mode: "$", value: 0 }, tax: { mode: "%", value: 0 }, convenienceFee: 0, payments: [], tip: 0, subscription: undefined, sent: {}, comments: [], log: [{ at: new Date().toISOString(), text: `Created by payment plan for invoice ${orig.number}` }] });
+              }
+              orig.items = [{ id: uid(), name: label(0), unitPrice: 0, qty: 1, flatRate: Math.round((each + paid) * 100) / 100 }];
+              orig.discount = { mode: "$", value: 0 };
+              orig.tax = { mode: "%", value: 0 };
+              orig.convenienceFee = 0;
+              orig.dueDate = start;
+              orig.log.push({ at: new Date().toISOString(), text: `Split into a ${count}-payment plan` });
+            });
+            toast(`Payment plan created: ${count} installments`);
+            onClose();
+          }}
+        >
+          Create {count}-Payment Plan
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 export function Invoices() {
   const db = useDB();
   const nav = useNavigate();
@@ -55,8 +128,9 @@ export function Invoices() {
   const textPop = usePopover();
   const colsPop = usePopover();
   const rowPop = usePopover();
-  const sendSub = usePopover();
   const [row, setRow] = useState<Invoice | null>(null);
+  const [sendFor, setSendFor] = useState<{ inv: Invoice; tpl: "invoice" | "reminder" } | null>(null);
+  const [planFor, setPlanFor] = useState<Invoice | null>(null);
 
   const base = useMemo(
     () =>
@@ -107,23 +181,30 @@ export function Invoices() {
   const menuItems = (i: Invoice) => [
     { label: "Edit Invoice", icon: <MI name="edit" size={18} />, onClick: () => nav(`/crm/invoices/${i.id}/edit`) },
     { label: "Duplicate Invoice", icon: <MI name="content_copy" size={17} />, onClick: () => toast(`Duplicated as invoice ${duplicateInvoice(i)}`) },
-    {
-      label: "Create Payment Plan",
-      icon: <MI name="calendar_month" outlined size={18} />,
-      onClick: () => {
-        update((d) => {
-          const x = d.invoices.find((y) => y.id === i.id)!;
-          x.subscription = { interval: "Monthly", nextDate: todayISO() };
-        });
-        toast("Payment plan created (monthly)");
-      },
-    },
+    { label: "Create Payment Plan", icon: <MI name="calendar_month" outlined size={18} />, disabled: invoiceBalance(i) <= 0 || !!i.subscription, onClick: () => setPlanFor(i) },
+    ...(i.subscription
+      ? [
+          {
+            label: i.subscription.active === false ? "Resume Subscription" : "Pause Subscription",
+            icon: <MI name={i.subscription.active === false ? "play_circle" : "pause_circle"} outlined size={18} />,
+            onClick: () => {
+              const paused = i.subscription!.active === false;
+              update((d) => {
+                const x = d.invoices.find((v) => v.id === i.id)!;
+                x.subscription!.active = paused;
+                x.log.push({ at: new Date().toISOString(), text: paused ? "Subscription resumed" : "Subscription paused" });
+              });
+              toast(paused ? "Subscription resumed" : "Subscription paused");
+            },
+          },
+        ]
+      : []),
     { label: "View PDF", icon: <MI name="picture_as_pdf" outlined size={18} />, onClick: () => nav(`/crm/invoices/${i.id}/preview`) },
     { sep: true },
-    { label: "Send Reminder", icon: <MI name="alarm" size={18} style={{ color: "#f29b1d" }} />, onClick: () => toast(`Reminder sent for invoice ${i.number}`) },
+    { label: "Send Reminder", icon: <MI name="alarm" size={18} style={{ color: "#f29b1d" }} />, disabled: invoiceBalance(i) <= 0, onClick: () => setSendFor({ inv: i, tpl: "reminder" }) },
     { label: "Mark as Paid", icon: <MI name="attach_money" size={18} style={{ color: "#309e46" }} />, onClick: () => markPaid(i), disabled: invoiceStatus(i) === "Paid" },
     { sep: true },
-    { label: "Send", icon: <Send size={16} fill="currentColor" />, right: <ChevronDown size={15} />, onClick: () => setTimeout(() => sendSub.open({ stopPropagation() {}, currentTarget: document.querySelector(`[data-inv="${i.id}"]`) } as unknown as React.MouseEvent), 0) },
+    { label: "Send", icon: <Send size={16} fill="currentColor" />, onClick: () => setSendFor({ inv: i, tpl: "invoice" }) },
     { label: "Activity Log", icon: <MI name="history" size={18} />, onClick: () => setLogOf(i) },
     {
       label: "Copy Link",
@@ -285,7 +366,7 @@ export function Invoices() {
                     {show("Balance Remaining") && <td style={{ fontWeight: 600 }}>{money(invoiceBalance(i))}</td>}
                     {show("Status") && (
                       <td>
-                        {i.subscription ? <span className="chip chip-blue">{i.subscription.interval} · next {mdy(i.subscription.nextDate)}</span> : tab === "Tips" ? <span className="chip chip-paid">Tip {money(i.tip)}</span> : statusChip(st)}
+                        {i.subscription ? i.subscription.active === false ? <span className="chip chip-up">Paused · {i.subscription.interval}</span> : <span className="chip chip-blue">{i.subscription.interval} · next {mdy(i.subscription.nextDate)}</span> : tab === "Tips" ? <span className="chip chip-paid">Tip {money(i.tip)}</span> : statusChip(st)}
                       </td>
                     )}
                   </tr>
@@ -342,19 +423,22 @@ export function Invoices() {
       />
       <Menu anchor={colsPop.anchor} onClose={colsPop.close} align="right" items={cols.map((c) => ({ label: c, right: show(c) ? <MI name="check" size={16} /> : undefined, onClick: () => setHidden(show(c) ? [...hidden, c] : hidden.filter((x) => x !== c)) }))} />
       <Menu anchor={rowPop.anchor} onClose={rowPop.close} items={row ? menuItems(row) : []} width={225} />
-      <Menu
-        anchor={sendSub.anchor}
-        onClose={sendSub.close}
-        width={200}
-        items={
-          row
-            ? [
-                { label: "Send by Email", icon: <Mail size={15} />, onClick: () => sendInv([row.id], "email") },
-                { label: "Send by Text", icon: <MessageSquare size={15} />, onClick: () => sendInv([row.id], "text") },
-              ]
-            : []
-        }
-      />
+      {sendFor && (
+        <SendDialog
+          template={sendFor.tpl}
+          contactId={sendFor.inv.contactId}
+          vars={{ number: String(sendFor.inv.number), total: money(invoiceBalance(sendFor.inv)), link: `${location.origin}/crm/invoices/${sendFor.inv.id}/preview` }}
+          onSent={(how, to) =>
+            update((d) => {
+              const x = d.invoices.find((y) => y.id === sendFor.inv.id)!;
+              if (sendFor.tpl === "invoice") x.sent[how === "Email" ? "email" : "text"] = todayISO();
+              x.log.push({ at: new Date().toISOString(), text: `${sendFor.tpl === "reminder" ? "Reminder" : "Invoice"} sent by ${how.toLowerCase()} to ${to}` });
+            })
+          }
+          onClose={() => setSendFor(null)}
+        />
+      )}
+      {planFor && <PaymentPlanDialog inv={planFor} onClose={() => setPlanFor(null)} />}
       {logOf && <LogModal title={`Invoice ${logOf.number} · Activity`} log={logOf.log} onClose={() => setLogOf(null)} />}
       {jobView && <JobModal id={jobView} onClose={() => setJobView(null)} />}
     </div>

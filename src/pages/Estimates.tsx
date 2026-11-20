@@ -1,11 +1,12 @@
-import { Check, ChevronDown, ChevronRight, CircleX, ExternalLink, History, Link2, Mail, MessageSquare, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleX, ExternalLink, History, Link2, Mail, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Empty, Menu, MI, Modal, ModalClose, SearchBox, SelectBox, usePopover, useToast } from "../components/ui";
-import { contactName, contactPerson, docTotals, estimateTab, estimateTotal, lineTotal, todayISO, type EstimateTab } from "../lib/derive";
-import { fullAddress, mdy, money, moneyPlain, parseLocal, time12, uid } from "../lib/format";
+import { SendDialog } from "../components/SendDialog";
+import { acceptEstimate, contactName, contactPerson, docTotals, estimateTab, estimateTotal, lineTotal, siteAddress, todayISO, type EstimateTab } from "../lib/derive";
+import { addInterval, fullAddress, mdy, money, moneyPlain, parseLocal, time12, uid } from "../lib/format";
 import { getDB, nextNumber, update, useDB } from "../lib/store";
-import type { Estimate, Invoice } from "../lib/types";
+import type { Estimate, Interval, Invoice } from "../lib/types";
 import { JobModal } from "./Jobs";
 
 const TABS: EstimateTab[] = ["Draft", "Open", "Accepted", "Schedule", "Change Orders", "Declined", "Paid", "Archive"];
@@ -40,7 +41,7 @@ const inRange = (iso: string, r: string) => {
   return now.getTime() - d.getTime() <= days * 86400000;
 };
 
-export function invoiceFromDoc(e: Estimate, opts: { deposit?: boolean } = {}): string {
+export function invoiceFromDoc(e: Estimate, opts: { deposit?: boolean; subscription?: { interval: Interval; start: string } } = {}): string {
   const db = getDB();
   const t = docTotals(e);
   const number = nextNumber("invoice");
@@ -56,18 +57,21 @@ export function invoiceFromDoc(e: Estimate, opts: { deposit?: boolean } = {}): s
     terms: "Due Upon Receipt",
     po: e.po,
     items: opts.deposit ? [{ id: uid(), name: `Deposit - ${job?.title ?? "Estimate #" + e.number}`, unitPrice: 0, qty: 1, flatRate: Math.round(t.deposit * 100) / 100 }] : e.items.map((i) => ({ ...i, id: uid() })),
+    serviceAddress: e.serviceAddress,
     discount: opts.deposit ? { mode: "$", value: 0 } : e.discount,
     tax: opts.deposit ? { mode: "%", value: 0 } : e.tax,
     convenienceFee: e.convenienceFee,
     payments: [],
     tip: 0,
     sent: {},
-    clientMessage: e.clientMessage,
+    clientMessage: db.settings.invoiceDefaults.message,
     footer: e.footer,
     createdBy: e.createdBy,
     comments: [],
-    log: [{ at: new Date().toISOString(), text: `Invoice created from Estimate #${e.number}` }],
+    log: [{ at: new Date().toISOString(), text: `${opts.deposit ? "Deposit invoice" : "Invoice"} created from Estimate #${e.number}` }],
   };
+  if (opts.subscription) inv.subscription = { interval: opts.subscription.interval, nextDate: addInterval(opts.subscription.start, opts.subscription.interval), active: true };
+  if (opts.subscription) inv.date = inv.created = inv.dueDate = opts.subscription.start;
   update((d) => {
     d.invoices.unshift(inv);
   });
@@ -107,14 +111,14 @@ export function ScheduleDialog({ estimate, onClose }: { estimate: Estimate; onCl
           onClick={() => {
             update((d) => {
               const e = d.estimates.find((x) => x.id === estimate.id)!;
-              if (e.status === "open" || e.status === "draft") e.status = "accepted";
+              if (e.status === "open" || e.status === "draft") acceptEstimate(d, e.id, "Accepted when scheduled");
               e.log.push({ at: new Date().toISOString(), text: `Scheduled for ${mdy(date)}` });
               const j = d.jobs.find((x) => x.id === e.jobId);
               if (j) {
                 j.start = `${date}T${from}:00`;
                 j.end = `${date}T${to}:00`;
                 j.scheduleLater = false;
-                j.items = e.items.map((i) => ({ ...i }));
+                if (!e.changeOrder) j.items = e.items.filter((i) => !i.section).map((i) => ({ ...i }));
               }
             });
             toast(`Scheduled ${mdy(date)} ${time12(`${date}T${from}:00`)}`);
@@ -122,6 +126,53 @@ export function ScheduleDialog({ estimate, onClose }: { estimate: Estimate; onCl
           }}
         >
           Schedule
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function SubscriptionDialog({ estimate, onClose }: { estimate: Estimate; onClose: () => void }) {
+  const nav = useNavigate();
+  const toast = useToast();
+  const [interval, setInterval] = useState<Interval>("Monthly");
+  const [start, setStart] = useState(todayISO());
+  return (
+    <Modal onClose={onClose} width={420}>
+      <div style={{ padding: 22 }}>
+        <ModalClose onClose={onClose} />
+        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>Convert to Subscription</div>
+        <div className="small muted" style={{ marginBottom: 16 }}>
+          Bill {money(estimateTotal(estimate))} on a schedule. A new invoice is created automatically each period.
+        </div>
+        <div className="row gap10">
+          <label className="small bold grow">
+            Repeats
+            <select className="input" style={{ marginTop: 6 }} value={interval} onChange={(e) => setInterval(e.target.value as Interval)}>
+              {["Weekly", "Monthly", "Quarterly", "Yearly"].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          </label>
+          <label className="small bold grow">
+            First invoice
+            <input className="input" type="date" style={{ marginTop: 6 }} value={start} onChange={(e) => setStart(e.target.value)} />
+          </label>
+        </div>
+        <div className="small muted" style={{ marginTop: 10 }}>
+          Next invoice after that: {mdy(addInterval(start, interval))}
+        </div>
+        <button
+          className="btn btn-navy btn-block"
+          style={{ height: 42, marginTop: 16 }}
+          onClick={() => {
+            const id = invoiceFromDoc(estimate, { subscription: { interval, start } });
+            toast(`${interval} subscription created`);
+            onClose();
+            nav(`/crm/invoices/${id}/edit`);
+          }}
+        >
+          Create Subscription
         </button>
       </div>
     </Modal>
@@ -231,8 +282,11 @@ export function Estimates() {
   const [commenting, setCommenting] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const kebab = usePopover();
-  const sendPop = usePopover();
+  const invPop = usePopover();
   const [menuFor, setMenuFor] = useState<Estimate | null>(null);
+  const [sendFor, setSendFor] = useState<Estimate | null>(null);
+  const [invFor, setInvFor] = useState<Estimate | null>(null);
+  const [subFor, setSubFor] = useState<Estimate | null>(null);
 
   const filtered = useMemo(
     () =>
@@ -266,6 +320,7 @@ export function Estimates() {
       const inv = d.invoices.find((i) => i.id === invId)!;
       inv.payments.push({ id: uid(), date: todayISO(), amount: docTotals(inv).total, method: "Other" });
       const est = d.estimates.find((x) => x.id === e.id)!;
+      if (est.changeOrder && !est.applied) acceptEstimate(d, est.id, "Accepted (paid)");
       est.status = "paid";
       est.log.push({ at: new Date().toISOString(), text: `Marked paid · Invoice ${inv.number}` });
       const j = d.jobs.find((x) => x.id === e.jobId);
@@ -294,13 +349,27 @@ export function Estimates() {
       sub: "Needs customer signature",
       icon: <MI name="check_circle" outlined size={19} />,
       disabled: e.status !== "open" && e.status !== "draft",
-      onClick: () => confirm("Mark this estimate as accepted without a customer signature?") && setStatus(e.id, "accepted", "Marked as accepted by Kole Gale"),
+      onClick: () => confirm("Mark this estimate as accepted without a customer signature?") && update((d) => acceptEstimate(d, e.id, `Marked as accepted by ${d.user.firstName} ${d.user.lastName}`)),
+    },
+    {
+      label: "Create Change Order",
+      sub: "Add work to this accepted job",
+      icon: <MI name="published_with_changes" size={19} />,
+      disabled: e.changeOrder || !(e.status === "accepted" || e.status === "paid"),
+      onClick: () => {
+        const number = nextNumber("estimate");
+        const id = "e" + uid();
+        update((d) => {
+          d.estimates.unshift({ ...structuredClone(e), id, number, status: "draft", changeOrder: true, parentId: e.id, applied: false, date: todayISO(), items: [], materials: [], deposit: { mode: "$", value: 0 }, proposal: undefined, comments: [], log: [{ at: new Date().toISOString(), text: `Change order created from Estimate #${e.number}` }] });
+        });
+        nav(`/crm/estimates/${id}/services`);
+      },
     },
     { label: "Duplicate Estimate", icon: <MI name="content_copy" size={18} />, onClick: () => duplicate(e) },
     { label: "Assign to Job", icon: <MI name="work_outline" size={19} />, onClick: () => setJobView(e.jobId) },
     { label: "View PDF", icon: <MI name="picture_as_pdf" outlined size={19} />, onClick: () => nav(`/crm/estimates/${e.id}/preview`) },
     { sep: true },
-    { label: "Send", icon: <Send size={17} fill="currentColor" />, right: <ChevronDown size={15} />, onClick: () => setTimeout(() => sendPop.open({ stopPropagation() {}, currentTarget: document.querySelector(`[data-kebab="${e.id}"]`) } as unknown as React.MouseEvent), 0) },
+    { label: "Send", icon: <Send size={17} fill="currentColor" />, onClick: () => setSendFor(e) },
     {
       label: "Copy Link",
       icon: <Link2 size={17} />,
@@ -311,7 +380,7 @@ export function Estimates() {
     },
     { label: "Activity Log", icon: <MI name="history" size={19} />, onClick: () => setLogOf(e) },
     { sep: true },
-    { label: "Convert to Subscription", icon: <MI name="autorenew" size={19} />, onClick: () => toast("Recurring invoice created from this estimate") },
+    { label: "Convert to Subscription", icon: <MI name="autorenew" size={19} />, onClick: () => setSubFor(e) },
     e.status === "archived"
       ? { label: "Unarchive Estimate", icon: <MI name="unarchive" outlined size={19} />, onClick: () => setStatus(e.id, "draft", "Unarchived") }
       : { label: "Archive Estimate", icon: <MI name="archive" outlined size={19} />, onClick: () => setStatus(e.id, "archived", "Archived") },
@@ -324,14 +393,18 @@ export function Estimates() {
     },
   ];
 
-  const send = (e: Estimate, how: "Email" | "Text") => {
-    const c = db.contacts.find((x) => x.id === e.contactId);
+  const logSend = (e: Estimate, how: "Email" | "Text", to: string) =>
     update((d) => {
       const x = d.estimates.find((y) => y.id === e.id)!;
       if (x.status === "draft") x.status = "open";
-      x.log.push({ at: new Date().toISOString(), text: `Sent by ${how.toLowerCase()} to ${how === "Email" ? c?.email : c?.phone}` });
+      x.log.push({ at: new Date().toISOString(), text: `Sent by ${how.toLowerCase()} to ${to}` });
     });
-    toast(`Estimate #${e.number} sent by ${how.toLowerCase()}`);
+
+  const openInvoice = (ev: React.MouseEvent, e: Estimate) => {
+    if (docTotals(e).deposit > 0) {
+      setInvFor(e);
+      invPop.open(ev);
+    } else nav(`/crm/invoices/${invoiceFromDoc(e)}/edit`);
   };
 
   return (
@@ -450,6 +523,12 @@ export function Estimates() {
                         </button>
                       </div>
                       {c.company && <div style={{ fontSize: 12.5, color: "#3b3f45" }}>{contactPerson(c)}</div>}
+                      {e.changeOrder && (
+                        <div className="small" style={{ color: "#8a2aa0", fontWeight: 600, marginTop: 2 }}>
+                          Change order for Estimate #{db.estimates.find((x) => x.id === e.parentId)?.number}
+                          {e.applied ? " · added to job" : ""}
+                        </div>
+                      )}
                       <span className="chip chip-gray" style={{ margin: "6px 0 8px", height: 22 }}>
                         <span style={{ width: 15, height: 15, borderRadius: 3, background: "#d6d9df", fontSize: 7, display: "grid", placeItems: "center", fontWeight: 700 }}>KG</span>
                         Created by {e.createdBy}
@@ -469,13 +548,13 @@ export function Estimates() {
                         </div>
                         <div className="row gap8" style={{ minWidth: 0 }}>
                           <MI name="place" outlined size={13} style={{ color: "#5b6270" }} />
-                          <span className="link ellipsis">{fullAddress(c.address)}</span>
+                          <span className="link ellipsis">{fullAddress(siteAddress(e, c)!)}</span>
                         </div>
                       </div>
                     </div>
                     <div className="row gap8">
                       <span className="chip" style={{ background: cbg, color: cfg, height: 24 }}>
-                        <MI name={cic} outlined size={13} /> {t === "Schedule" ? "Accepted" : t === "Archive" ? "Archived" : t === "Change Orders" ? "Change Order" : t}
+                        <MI name={cic} outlined size={13} /> {t === "Schedule" ? "Accepted" : t === "Archive" ? "Archived" : t === "Change Orders" ? `Change Order · ${e.status[0].toUpperCase() + e.status.slice(1)}` : t}
                       </span>
                       <span style={{ fontSize: 18.5, fontWeight: 700, color: "#2e3a4c" }}>{moneyPlain(estimateTotal(e))}</span>
                     </div>
@@ -523,7 +602,7 @@ export function Estimates() {
                       </button>
                     )}
                     {t !== "Archive" && (
-                      <button className="btn btn-slate btn-xs" style={{ height: 29, fontSize: 14, fontWeight: 600 }} onClick={() => nav(`/crm/invoices/${invoiceFromDoc(e)}/edit`)}>
+                      <button className="btn btn-slate btn-xs" style={{ height: 29, fontSize: 14, fontWeight: 600 }} onClick={(ev) => openInvoice(ev, e)}>
                         <MI name="description" size={15} /> Invoice
                       </button>
                     )}
@@ -556,19 +635,29 @@ export function Estimates() {
       ))}
       <Menu anchor={kebab.anchor} onClose={kebab.close} items={menuFor ? menuItems(menuFor) : []} align="right" width={258} />
       <Menu
-        anchor={sendPop.anchor}
-        onClose={sendPop.close}
-        align="right"
-        width={200}
+        anchor={invPop.anchor}
+        onClose={invPop.close}
+        width={270}
         items={
-          menuFor
+          invFor
             ? [
-                { label: "Send by Email", icon: <Mail size={16} />, onClick: () => send(menuFor, "Email") },
-                { label: "Send by Text", icon: <MessageSquare size={16} />, onClick: () => send(menuFor, "Text") },
+                { header: "CREATE INVOICE" },
+                { label: `Invoice deposit · ${money(docTotals(invFor).deposit)}`, sub: "Bill the deposit now, the rest later", icon: <MI name="savings" outlined size={18} />, onClick: () => nav(`/crm/invoices/${invoiceFromDoc(invFor, { deposit: true })}/edit`) },
+                { label: `Invoice full amount · ${money(docTotals(invFor).total)}`, sub: "Bill every service on the estimate", icon: <MI name="receipt_long" outlined size={18} />, onClick: () => nav(`/crm/invoices/${invoiceFromDoc(invFor)}/edit`) },
               ]
             : []
         }
       />
+      {sendFor && (
+        <SendDialog
+          template="estimate"
+          contactId={sendFor.contactId}
+          vars={{ number: String(sendFor.number), total: money(estimateTotal(sendFor)), link: `${location.origin}/crm/estimates/${sendFor.id}/preview` }}
+          onSent={(how, to) => logSend(sendFor, how, to)}
+          onClose={() => setSendFor(null)}
+        />
+      )}
+      {subFor && <SubscriptionDialog estimate={subFor} onClose={() => setSubFor(null)} />}
       {details && <PricingModal e={details} onClose={() => setDetails(null)} />}
       {logOf && <LogModal title={`Estimate #${logOf.number} · Activity`} log={logOf.log} onClose={() => setLogOf(null)} />}
       {schedule && <ScheduleDialog estimate={schedule} onClose={() => setSchedule(null)} />}

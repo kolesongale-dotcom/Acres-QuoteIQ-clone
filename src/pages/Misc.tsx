@@ -2,12 +2,13 @@ import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Cloc
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CompanyLogo } from "../components/Shell";
-import { Empty, HCard, MI, PagerNumbered, SearchBox, SelectBox, Toggle, useToast } from "../components/ui";
+import { Empty, HCard, MI, Modal, ModalClose, PagerNumbered, SearchBox, SelectBox, Toggle, useToast } from "../components/ui";
 import { BRAND } from "../lib/brand";
 import { contactName, docTotals, estimateTotal, invoiceBalance, invoiceStatus, jobStatus } from "../lib/derive";
 import { fullAddress, initials, money } from "../lib/format";
-import { hasFeature, minPlanFor, type Feature } from "../lib/plans";
+import { hasFeature, minPlanFor, PLANS, type Feature } from "../lib/plans";
 import { update, useDB } from "../lib/store";
+import type { Crew, TeamMember } from "../lib/types";
 
 /* ---------- shared ---------- */
 
@@ -1153,22 +1154,75 @@ export function VoiceCalls() {
 
 /* ---------- Employees ---------- */
 
-function EmployeeRow() {
+function EmployeeRow({ m }: { m: TeamMember }) {
   const db = useDB();
+  const active = db.jobs.find((j) => j.timerStart && j.crew.includes(m.id));
   return (
     <div className="row gap10" style={{ background: "#fff", border: "1px solid #e6e9ef", borderRadius: 8, padding: "8px 12px" }}>
-      <span style={{ width: 28, height: 28, borderRadius: 6, background: "#eceef2", display: "grid", placeItems: "center", fontSize: 10, fontWeight: 700 }}>{initials(`${db.user.firstName} ${db.user.lastName}`)}</span>
+      <span style={{ width: 28, height: 28, borderRadius: 6, background: m.color, color: "#fff", display: "grid", placeItems: "center", fontSize: 10, fontWeight: 700 }}>{initials(m.name)}</span>
       <span className="grow">
         <div className="small bold">
-          {db.user.firstName} {db.user.lastName} <span className="status-dot" style={{ background: "#2fb36d", marginLeft: 4 }} />
+          {m.name} {m.login && <span className="status-dot" style={{ background: "#2fb36d", marginLeft: 4 }} />}
         </div>
-        <div className="tiny muted">{db.user.email}</div>
+        <div className="tiny muted">{m.email}</div>
       </span>
       <span style={{ textAlign: "right" }}>
-        <div className="tiny muted">Owner</div>
-        <div className="tiny">Not set</div>
+        <div className="tiny muted">{m.role}</div>
+        <div className="tiny">{active ? `On Job #${active.number}` : "Not clocked in"}</div>
       </span>
     </div>
+  );
+}
+
+function MemberForm({ initial, onClose }: { initial?: TeamMember; onClose: () => void }) {
+  const toast = useToast();
+  const COLORS = ["#1a2c55", "#e6a23c", "#309e46", "#3a82fa", "#9d26b3", "#da3230", "#119b8a", "#5b6270"];
+  const [m, setM] = useState<TeamMember>(initial ?? { id: "t" + Date.now().toString(36), name: "", role: "Field Crew", email: "", phone: "", color: COLORS[Math.floor(Math.random() * COLORS.length)], login: false, permissions: ["jobs", "calendar", "time"] });
+  return (
+    <Modal onClose={onClose} width={440}>
+      <div style={{ padding: 22 }}>
+        <ModalClose onClose={onClose} />
+        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 14 }}>{initial ? "Edit Team Member" : "Invite Team Member"}</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <input className="input" style={{ gridColumn: "span 2" }} autoFocus placeholder="Full name" value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} />
+          <input className="input" placeholder="Email" value={m.email} onChange={(e) => setM({ ...m, email: e.target.value })} />
+          <input className="input" placeholder="Phone" value={m.phone} onChange={(e) => setM({ ...m, phone: e.target.value })} />
+          <select className="input" value={m.role} disabled={m.role === "Owner"} onChange={(e) => setM({ ...m, role: e.target.value as TeamMember["role"] })}>
+            {(m.role === "Owner" ? ["Owner"] : ["Admin", "Office", "Field Crew"]).map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+          <div className="row gap6">
+            {COLORS.map((c) => (
+              <button key={c} onClick={() => setM({ ...m, color: c })} style={{ width: 20, height: 20, borderRadius: "50%", background: c, outline: m.color === c ? "2px solid #1f2329" : "none", outlineOffset: 2 }} aria-label="Color" />
+            ))}
+          </div>
+        </div>
+        <div className="row" style={{ marginTop: 12, background: "#f2f5fa", borderRadius: 6, padding: "8px 10px" }}>
+          <span className="grow">
+            <div className="small bold">App login (uses a seat)</div>
+            <div className="tiny muted">Off = crew member you schedule, who doesn't sign in.</div>
+          </span>
+          <Toggle on={m.login} onChange={(v) => setM({ ...m, login: v })} navy />
+        </div>
+        <button
+          className="btn btn-navy btn-block"
+          style={{ height: 42, marginTop: 16 }}
+          disabled={!m.name.trim()}
+          onClick={() => {
+            update((d) => {
+              const i = d.team.findIndex((x) => x.id === m.id);
+              if (i >= 0) d.team[i] = m;
+              else d.team.push(m);
+            });
+            toast(initial ? "Team member saved" : `${m.name} added to your team`);
+            onClose();
+          }}
+        >
+          {initial ? "Save" : "Add to Team"}
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -1177,8 +1231,10 @@ export function EmployeesOverview() {
   const db = useDB();
   return (
     <div style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
-      <HCard icon={<Users size={16} />} title={<span className="row gap8">Employees <span className="chip chip-gray" style={{ height: 18, fontSize: 10.5 }}>1 Total • 0 Crews</span></span>} right={<button className="btn btn-outline btn-xs" onClick={() => nav("/employees/employees")}>Manage</button>} bodyStyle={{ background: "transparent", border: 0, padding: 8, minHeight: 300 }}>
-        <EmployeeRow />
+      <HCard icon={<Users size={16} />} title={<span className="row gap8">Employees <span className="chip chip-gray" style={{ height: 18, fontSize: 10.5 }}>{db.team.length} Total • {db.crews.length} Crews</span></span>} right={<button className="btn btn-outline btn-xs" onClick={() => nav("/employees/employees")}>Manage</button>} bodyStyle={{ background: "transparent", border: 0, padding: 8, minHeight: 300, display: "flex", flexDirection: "column", gap: 8 }}>
+        {db.team.map((m) => (
+          <EmployeeRow key={m.id} m={m} />
+        ))}
       </HCard>
       <HCard icon={<TrendingUp size={16} />} title="Sales Tracker" right={<button className="btn btn-outline btn-xs" onClick={() => nav("/employees/sales-tracker")}>View Report</button>} bodyStyle={{ minHeight: 300, padding: 14 }}>
         <div className="small muted">YTD sales by employee</div>
@@ -1205,7 +1261,12 @@ export function EmployeesOverview() {
 export function EmployeesList() {
   const [tab, setTab] = useState("Team");
   const toast = useToast();
+  const nav = useNavigate();
   const db = useDB();
+  const [editing, setEditing] = useState<TeamMember | "new" | null>(null);
+  const [crewDraft, setCrewDraft] = useState<Crew | null>(null);
+  const seats = PLANS.find((p) => p.name === db.plan.name)?.users ?? 1;
+  const seatsUsed = db.team.filter((t) => t.login).length;
   return (
     <div style={{ padding: 16, maxWidth: 860 }}>
       <div className="small" style={{ marginBottom: 10 }}>
@@ -1222,31 +1283,137 @@ export function EmployeesList() {
           </button>
         ))}
       </div>
-      <div className="card">
-        <div className="row gap8" style={{ padding: "10px 12px", borderBottom: "1px solid #eceef2" }}>
-          <span className="grow">
-            <div className="small bold">Team members</div>
-            <div className="tiny muted">1 of 1 seats used</div>
-          </span>
-          <button className="btn btn-outline btn-xs" onClick={() => toast("Permission presets need Users & Permissions")}>
-            Permission Presets
-          </button>
-          <button className="btn btn-outline btn-xs">Manage Seats</button>
-          <button className="btn btn-navy btn-xs" onClick={() => toast("Add a seat to invite another employee")}>
-            + Invite
-          </button>
-        </div>
-        <div className="row gap10" style={{ padding: "10px 12px" }}>
-          <span style={{ width: 30, height: 30, borderRadius: 7, background: "#f5b04a", display: "grid", placeItems: "center", fontSize: 11, fontWeight: 700 }}>{initials(`${db.user.firstName} ${db.user.lastName}`)}</span>
-          <span className="grow">
-            <div className="small bold">
-              {db.user.firstName} {db.user.lastName} <span className="chip chip-green" style={{ height: 16, fontSize: 9.5 }}>Owner</span>
+      {tab === "Team" && (
+        <div className="card">
+          <div className="row gap8" style={{ padding: "10px 12px", borderBottom: "1px solid #eceef2" }}>
+            <span className="grow">
+              <div className="small bold">Team members</div>
+              <div className="tiny muted" style={{ color: seatsUsed > seats ? "#d23b2f" : undefined }}>
+                {seatsUsed} of {seats} seats used{seatsUsed > seats ? " · add seats or upgrade" : ""}
+              </div>
+            </span>
+            <button className="btn btn-outline btn-xs" onClick={() => nav("/settings/users-permissions")}>
+              Permission Presets
+            </button>
+            <button className="btn btn-outline btn-xs" onClick={() => nav("/resources/subscription")}>
+              Manage Seats
+            </button>
+            <button className="btn btn-navy btn-xs" onClick={() => setEditing("new")}>
+              + Invite
+            </button>
+          </div>
+          {db.team.map((m) => (
+            <div key={m.id} className="row gap10" style={{ padding: "10px 12px", borderBottom: "1px solid #f0f1f4" }}>
+              <span style={{ width: 30, height: 30, borderRadius: 7, background: m.color, color: "#fff", display: "grid", placeItems: "center", fontSize: 11, fontWeight: 700 }}>{initials(m.name)}</span>
+              <span className="grow">
+                <div className="small bold">
+                  {m.name} <span className={`chip ${m.role === "Owner" ? "chip-green" : "chip-gray"}`} style={{ height: 16, fontSize: 9.5 }}>{m.role}</span>
+                </div>
+                <div className="tiny muted">
+                  {m.email || "no email"} · {m.login ? "App login" : "No login (crew only)"} · {db.jobs.filter((j) => j.crew.includes(m.id) && !j.done && j.start).length} upcoming jobs
+                </div>
+              </span>
+              <button onClick={() => setEditing(m)} aria-label="Edit">
+                <MI name="edit" size={15} />
+              </button>
+              {m.role !== "Owner" && (
+                <button
+                  onClick={() => {
+                    if (!confirm(`Remove ${m.name}? They'll be unassigned from their jobs.`)) return;
+                    update((d) => {
+                      d.team = d.team.filter((x) => x.id !== m.id);
+                      d.jobs.forEach((j) => (j.crew = j.crew.filter((x) => x !== m.id)));
+                      d.crews.forEach((c) => (c.memberIds = c.memberIds.filter((x) => x !== m.id)));
+                    });
+                    toast(`${m.name} removed`);
+                  }}
+                  aria-label="Remove"
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
             </div>
-            <div className="tiny muted">{db.user.email} · Active</div>
-          </span>
-          <MI name="edit" size={15} />
+          ))}
         </div>
-      </div>
+      )}
+      {tab === "Crews" && (
+        <div className="card">
+          <div className="row" style={{ padding: "10px 12px", borderBottom: "1px solid #eceef2" }}>
+            <span className="grow">
+              <div className="small bold">Crews</div>
+              <div className="tiny muted">Group people so you can assign a whole crew to a job in one tap.</div>
+            </span>
+            <button className="btn btn-navy btn-xs" onClick={() => setCrewDraft({ id: "cr" + Date.now().toString(36), name: "", memberIds: [] })}>
+              + New Crew
+            </button>
+          </div>
+          {crewDraft && (
+            <div style={{ padding: 12, borderBottom: "1px solid #eceef2", background: "#f8f9fb" }}>
+              <input className="input" autoFocus placeholder="Crew name (e.g. Crew B)" value={crewDraft.name} onChange={(e) => setCrewDraft({ ...crewDraft, name: e.target.value })} />
+              <div className="row gap8" style={{ flexWrap: "wrap", margin: "10px 0" }}>
+                {db.team.map((m) => {
+                  const on = crewDraft.memberIds.includes(m.id);
+                  return (
+                    <button key={m.id} className={`pill-chip ${on ? "on" : ""}`} onClick={() => setCrewDraft({ ...crewDraft, memberIds: on ? crewDraft.memberIds.filter((x) => x !== m.id) : [...crewDraft.memberIds, m.id] })}>
+                      {m.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="row gap8" style={{ justifyContent: "flex-end" }}>
+                <button className="btn btn-outline btn-sm" onClick={() => setCrewDraft(null)}>
+                  Cancel
+                </button>
+                <button
+                  className="btn btn-navy btn-sm"
+                  disabled={!crewDraft.name.trim() || !crewDraft.memberIds.length}
+                  onClick={() => {
+                    update((d) => {
+                      const i = d.crews.findIndex((c) => c.id === crewDraft.id);
+                      if (i >= 0) d.crews[i] = crewDraft;
+                      else d.crews.push(crewDraft);
+                    });
+                    setCrewDraft(null);
+                  }}
+                >
+                  Save Crew
+                </button>
+              </div>
+            </div>
+          )}
+          {db.crews.length === 0 && !crewDraft && <Empty title="No crews yet" desc="Create a crew to assign several people at once." />}
+          {db.crews.map((c) => (
+            <div key={c.id} className="row gap10" style={{ padding: "10px 12px", borderBottom: "1px solid #f0f1f4" }}>
+              <MI name="groups" size={20} />
+              <span className="grow">
+                <div className="small bold">{c.name}</div>
+                <div className="tiny muted">{c.memberIds.map((id) => db.team.find((t) => t.id === id)?.name).filter(Boolean).join(", ")}</div>
+              </span>
+              <button onClick={() => setCrewDraft(c)} aria-label="Edit crew">
+                <MI name="edit" size={15} />
+              </button>
+              <button onClick={() => update((d) => void (d.crews = d.crews.filter((x) => x.id !== c.id)))} aria-label="Delete crew">
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {tab === "Overview" && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 }}>
+          {[
+            ["Team members", db.team.length],
+            ["Crews", db.crews.length],
+            ["Unassigned upcoming jobs", db.jobs.filter((j) => j.start && !j.done && !j.crew.length).length],
+          ].map(([l, v]) => (
+            <div key={l as string} className="card" style={{ padding: 14 }}>
+              <div style={{ fontSize: 24, fontWeight: 700 }}>{v}</div>
+              <div className="small muted">{l}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {editing && <MemberForm initial={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }
