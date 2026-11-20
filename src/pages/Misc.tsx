@@ -1,13 +1,15 @@
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Clock, Download, Eye, FileText, Globe, History, LayoutGrid, List, Lock, Mail, Mic, Paperclip, Phone, Play, Plus, RefreshCw, Search, Settings2, SlidersHorizontal, Sparkles, Trash2, TrendingUp, Upload, Users, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { signOutEverywhere } from "../components/CloudGate";
 import { CompanyLogo } from "../components/Shell";
 import { Empty, HCard, MI, Modal, ModalClose, PagerNumbered, SearchBox, SelectBox, Toggle, useToast } from "../components/ui";
 import { BRAND } from "../lib/brand";
 import { contactName, docTotals, estimateTotal, invoiceBalance, invoiceStatus, jobStatus } from "../lib/derive";
 import { fullAddress, initials, money } from "../lib/format";
 import { hasFeature, minPlanFor, PLANS, type Feature } from "../lib/plans";
-import { update, useDB } from "../lib/store";
+import { isCloud, update, useDB } from "../lib/store";
+import { cloudConfigured } from "../lib/supabase";
 import type { Crew, TeamMember } from "../lib/types";
 
 /* ---------- shared ---------- */
@@ -1946,13 +1948,13 @@ export function Logout() {
           Sign out of {BRAND}?
         </div>
         <div className="small muted" style={{ margin: "6px 0 18px" }}>
-          This clone has no accounts yet, so your data stays in this browser.
+          {isCloud() ? "Anything not yet saved is sent first. Your data stays safe in the cloud." : cloudConfigured ? "You're in demo mode. The sample data stays in this browser." : "This copy has no accounts set up, so your data stays in this browser."}
         </div>
         <div className="row gap10">
           <button className="btn btn-outline grow" onClick={() => nav(-1)}>
             Cancel
           </button>
-          <button className="btn btn-navy grow" onClick={() => nav("/dashboard")}>
+          <button className="btn btn-navy grow" onClick={() => (cloudConfigured ? void signOutEverywhere() : nav("/dashboard"))}>
             Sign out
           </button>
         </div>

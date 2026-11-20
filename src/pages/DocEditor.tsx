@@ -69,7 +69,13 @@ const iconTile = (size = 38, icon = "format_paint") => (
   </span>
 );
 
+/** A fresh editor for each document, so one document never briefly renders as another (e.g. estimate → invoice). */
 export function DocEditor({ kind }: { kind: Kind }) {
+  const { id } = useParams();
+  return <DocEditorView key={`${kind}:${id ?? "new"}`} kind={kind} />;
+}
+
+function DocEditorView({ kind }: { kind: Kind }) {
   const { id } = useParams();
   const [sp] = useSearchParams();
   const loc = useLocation();

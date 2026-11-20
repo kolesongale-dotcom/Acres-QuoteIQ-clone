@@ -6,7 +6,7 @@ import { Empty, MI, Modal, ModalClose, Toggle, useToast } from "../components/ui
 import { BRAND } from "../lib/brand";
 import { mdy } from "../lib/format";
 import { hasFeature, minPlanFor, PLANS, type Feature } from "../lib/plans";
-import { getDB, resetDB, update, useDB } from "../lib/store";
+import { getDB, isCloud, resetDB, update, useDB } from "../lib/store";
 import type { DB } from "../lib/types";
 import { AutoJobTimer, BusinessHours, CalendarTemplates, CallingTexting, EstimateDefaults, InvoiceDefaults, MessageTemplates, NotificationPrefs, Packages, ProposalPlus, ServiceCategories, TextSetting, ThemeSetting, UsersPermissions, WhatsNew } from "./SettingsPanels";
 
@@ -474,9 +474,11 @@ function SettingDetail({ g, c }: { g: Group; c: Card }) {
               >
                 <MI name="download" size={17} /> Export everything (JSON)
               </button>
-              <button className="btn btn-outline" onClick={() => setConfirmReset(true)}>
-                <MI name="restart_alt" size={17} /> Restore sample data
-              </button>
+              {!isCloud() && (
+                <button className="btn btn-outline" onClick={() => setConfirmReset(true)}>
+                  <MI name="restart_alt" size={17} /> Restore sample data
+                </button>
+              )}
             </div>
             <div className="small muted" style={{ marginTop: 12 }}>
               Contacts, jobs and invoices can also be exported as CSV from their own pages.

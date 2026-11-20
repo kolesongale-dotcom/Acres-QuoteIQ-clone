@@ -9,13 +9,16 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
+import { CloudGate } from "./components/CloudGate";
 import { ToastProvider } from "./components/ui";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <BrowserRouter>
       <ToastProvider>
-        <App />
+        <CloudGate>
+          <App />
+        </CloudGate>
       </ToastProvider>
     </BrowserRouter>
   </React.StrictMode>,

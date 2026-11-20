@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@fontsource/inter": "5.1.0",
+    "@supabase/supabase-js": "2.45.4",
     "lucide-react": "0.441.0",
     "material-icons": "1.13.12",
     "react": "18.3.1",

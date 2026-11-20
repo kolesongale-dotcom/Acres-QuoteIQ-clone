@@ -4,6 +4,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { BRAND } from "../lib/brand";
 import { contactName, setupProgress } from "../lib/derive";
 import { useDB } from "../lib/store";
+import { SaveStatus } from "./CloudGate";
 import { Menu, MI, Modal, NewBadge, Popover, Toggle, usePopover, useToast, type MenuEntry } from "./ui";
 
 interface NavChild {
@@ -434,6 +435,7 @@ export function TopBar({ onMenu, showMenuBtn }: { onMenu: () => void; showMenuBt
         })}
       </div>
       <div className="top-actions">
+        <SaveStatus />
         <button aria-label="Notifications" onClick={() => navigate("/notifications")}>
           <Bell size={19} strokeWidth={1.9} />
         </button>
