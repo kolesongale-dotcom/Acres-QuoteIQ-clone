@@ -1,7 +1,9 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { RatesEditor } from "../components/PaintCalculator";
 import { MI, Toggle, useToast } from "../components/ui";
+import { DEFAULT_PAINT_RATES, withDefaults } from "../lib/paintcalc";
 import { BRAND } from "../lib/brand";
 import { fillTemplate } from "../lib/derive";
 import { money, uid } from "../lib/format";
@@ -363,6 +365,31 @@ export function CalendarTemplates() {
       </button>
       <div>
         <SaveBtn onClick={() => save("Calendar templates saved")} />
+      </div>
+    </Card>
+  );
+}
+
+export function PaintCalcDefaults() {
+  const db = useDB();
+  const toast = useToast();
+  const [rates, setRates] = useState(() => withDefaults(db.settings.paintCalc));
+  return (
+    <Card>
+      <div className="small muted" style={{ marginBottom: 14 }}>
+        New estimates copy these rates when you open the Painting Calculator. Estimates you've already started keep their own rates; open “Rates for this estimate” in the calculator and choose “Use company defaults” to refresh one.
+      </div>
+      <RatesEditor rates={rates} onChange={setRates} />
+      <div className="row gap8">
+        <SaveBtn
+          onClick={() => {
+            update((d) => void (d.settings.paintCalc = rates));
+            toast("Painting calculator rates saved");
+          }}
+        />
+        <button className="btn btn-gray" style={{ marginTop: 14 }} onClick={() => setRates(structuredClone(DEFAULT_PAINT_RATES))}>
+          Reset to starting values
+        </button>
       </div>
     </Card>
   );

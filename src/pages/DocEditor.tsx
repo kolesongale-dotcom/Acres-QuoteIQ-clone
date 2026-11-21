@@ -1,7 +1,9 @@
 import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Copy, ImagePlus, Link2, Mail, MapPin, MessageSquare, Pencil, Plus, Printer, Search, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { PaintCalculator } from "../components/PaintCalculator";
 import { SendDialog } from "../components/SendDialog";
+import { calculate, mergeItems, toEstimate } from "../lib/paintcalc";
 import { CompanyLogo } from "../components/Shell";
 import { Empty, Menu, MI, Modal, ModalClose, Toggle, usePopover, useToast } from "../components/ui";
 import { BRAND } from "../lib/brand";
@@ -198,7 +200,7 @@ function DocEditorView({ kind }: { kind: Kind }) {
           </button>
         )}
         {step === "customer" && <CustomerStep kind={kind} doc={doc} set={set} />}
-        {step === "service" && <ServiceStep doc={doc} set={set} />}
+        {step === "service" && <ServiceStep kind={kind} doc={doc} set={set} save={(p) => commit({ ...doc, ...p } as Doc)} />}
         {step === "edit" && <EditStep kind={kind} doc={doc} set={set} totals={totals} goService={() => goStep("service")} goProposal={() => goStep("proposal")} />}
         {step === "proposal" && <ProposalStep doc={doc} set={set} />}
         {step === "preview" && <PreviewStep kind={kind} doc={doc} commit={commit} reload={reload} />}
@@ -524,8 +526,10 @@ function RecurringRows({ doc, set }: { doc: Doc; set: (p: Partial<Doc>) => void 
 
 /* ---------------- service step ---------------- */
 
-function ServiceStep({ doc, set }: { doc: Doc; set: (p: Partial<Doc>) => void }) {
+function ServiceStep({ kind, doc, set, save }: { kind: Kind; doc: Doc; set: (p: Partial<Doc>) => void; save: (p: Partial<Doc>) => void }) {
   const db = useDB();
+  const toast = useToast();
+  const [calcOpen, setCalcOpen] = useState(false);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("All");
   const setItem = (i: number, p: Partial<LineItem>) => set({ items: doc.items.map((x, k) => (k === i ? { ...x, ...p } : x)) });
@@ -550,9 +554,29 @@ function ServiceStep({ doc, set }: { doc: Doc; set: (p: Partial<Doc>) => void })
           </select>
         </label>
       </div>
-      <button className="btn btn-navy btn-block" style={{ height: 42, marginBottom: 12, borderRadius: 6 }} onClick={() => set({ items: [...doc.items, { id: uid(), name: "New Service", unitPrice: 0, qty: 1, flatRate: 0 }] })}>
-        <Plus size={16} strokeWidth={2.6} /> Add Service
-      </button>
+      <div className="row gap12" style={{ marginBottom: 12 }}>
+        <button className="btn btn-navy grow" style={{ height: 42, borderRadius: 6 }} onClick={() => set({ items: [...doc.items, { id: uid(), name: "New Service", unitPrice: 0, qty: 1, flatRate: 0 }] })}>
+          <Plus size={16} strokeWidth={2.6} /> Add Service
+        </button>
+        {kind === "estimate" && (
+          <button className="btn btn-outline grow" style={{ height: 42, borderRadius: 6, fontWeight: 600 }} onClick={() => setCalcOpen(true)}>
+            <MI name="format_paint" outlined size={18} /> {doc.calc ? "Edit Painting Calculator" : "Painting Calculator"}
+          </button>
+        )}
+      </div>
+      {calcOpen && (
+        <PaintCalculator
+          initial={doc.calc}
+          onClose={() => setCalcOpen(false)}
+          onApply={(calc) => {
+            const fresh = toEstimate(calculate(calc));
+            // Saved right away so a calculator session is never lost by leaving the page.
+            save({ calc, items: mergeItems(doc.items, fresh.items), materials: [...(doc.materials ?? []).filter((m) => !m.calc), ...fresh.materials] });
+            setCalcOpen(false);
+            toast(`${doc.calc ? "Updated" : "Added"} ${fresh.items.length} line${fresh.items.length === 1 ? "" : "s"} from the calculator`);
+          }}
+        />
+      )}
       {doc.items.map((it, i) =>
         it.section ? (
           <div key={it.id} className="row gap10" style={{ height: 46, padding: "0 12px", marginBottom: 14, border: "1.5px dashed #c9ced8", borderRadius: 8, background: "#fafbfc" }}>
@@ -568,6 +592,11 @@ function ServiceStep({ doc, set }: { doc: Doc; set: (p: Partial<Doc>) => void })
             <div className="row gap10" style={{ height: 50, padding: "0 6px" }}>
               {iconTile(36)}
               <input value={it.name} onChange={(e) => setItem(i, { name: e.target.value })} style={{ border: 0, background: "transparent", fontSize: 15.5, fontWeight: 500, color: "#2e3a4c", flex: 1 }} />
+              {it.calc && (
+                <button className="row gap4 tiny" title="Made by the Painting Calculator. Re-applying the calculator replaces this line." onClick={() => setCalcOpen(true)} style={{ height: 24, padding: "0 8px", borderRadius: 12, background: "#eef2fb", color: "#1a2c55", fontWeight: 600, whiteSpace: "nowrap" }}>
+                  <MI name="format_paint" outlined size={13} /> Calculator
+                </button>
+              )}
               <span className="row gap6" style={{ height: 30, padding: "0 10px", background: "#fff", borderRadius: 16, border: "1px solid #e1e4e9", fontSize: 11.5, fontWeight: 600 }}>
                 qty <Toggle on={!!it.hourly} onChange={(v) => setItem(i, { hourly: v })} navy /> Hourly
               </span>
