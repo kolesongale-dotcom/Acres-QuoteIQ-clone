@@ -1,3 +1,4 @@
+import { pad2, ymd } from "./format";
 import type { Adjust, Contact, DB, Estimate, Invoice, Job, LineItem, Settings, TeamMember } from "./types";
 
 let n = 0;
@@ -331,8 +332,61 @@ export const DEFAULT_TEAM: TeamMember[] = [
   { id: "t-dan", name: "Dan Kepler", role: "Field Crew", email: "dan.kepler@example.com", phone: "+1 (610) 555 0142", color: "#309e46", login: false, permissions: ["jobs", "calendar", "time"] },
 ];
 
+/**
+ * The sample data below is written as of this day (the day the test data was
+ * entered in QuoteIQ). makeSeed() moves every date by however many days have
+ * passed since, so "today's" job is always today and nothing goes overdue on
+ * its own.
+ */
+export const SEED_ANCHOR = "2026-11-19";
+
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(T[\d:.]+Z?)?$/;
+
+const dayNumber = (iso: string) => {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return Date.UTC(y, m - 1, d) / 86400000;
+};
+
+function shiftDate(s: string, days: number): string {
+  const m = DATE_RE.exec(s);
+  if (!m) return s;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + days));
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}${m[4] ?? ""}`;
+}
+
+function shiftAll(v: unknown, days: number): unknown {
+  if (typeof v === "string") return shiftDate(v, days);
+  if (Array.isArray(v)) return v.map((x) => shiftAll(x, days));
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    for (const k of Object.keys(o)) o[k] = shiftAll(o[k], days);
+  }
+  return v;
+}
+
+/**
+ * Demo data only (db.demoAnchor set): moves every date in the data forward by
+ * the days since it was last moved, so the demo always looks like it was set
+ * up today. Data without demoAnchor (cloud companies, real data) is untouched.
+ */
+export function rollDemoDates(db: DB, today = ymd(new Date())): DB {
+  if (!db.demoAnchor) return db;
+  const days = dayNumber(today) - dayNumber(db.demoAnchor);
+  if (days !== 0) {
+    const { demoAnchor: _skip, ...rest } = db;
+    shiftAll(rest, days);
+  }
+  db.demoAnchor = today;
+  return db;
+}
+
 export function makeSeed(): DB {
+  return rollDemoDates(buildSeed());
+}
+
+function buildSeed(): DB {
   return {
+    demoAnchor: SEED_ANCHOR,
     version: 2,
     categories: ["Interior Rooms", "Paint Options", "Doors & Trim", "Repairs", "Exterior"],
     packages: [

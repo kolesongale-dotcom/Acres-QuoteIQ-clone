@@ -296,6 +296,8 @@ export interface Settings {
 
 export interface DB {
   version: number;
+  /** Sample data only: the day its dates were last moved to stay current (see rollDemoDates). Never saved to the cloud. */
+  demoAnchor?: string;
   company: Company;
   user: { firstName: string; lastName: string; email: string; role: string };
   plan: { name: string; trial: boolean; renews: string };
