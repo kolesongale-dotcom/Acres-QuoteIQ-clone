@@ -8,7 +8,7 @@ import { mdy } from "../lib/format";
 import { hasFeature, minPlanFor, PLANS, type Feature } from "../lib/plans";
 import { getDB, isCloud, resetDB, update, useDB } from "../lib/store";
 import type { DB } from "../lib/types";
-import { AutoJobTimer, BusinessHours, CalendarTemplates, CallingTexting, EstimateDefaults, InvoiceDefaults, MessageTemplates, NotificationPrefs, Packages, ProposalPlus, ServiceCategories, TextSetting, ThemeSetting, UsersPermissions, WhatsNew } from "./SettingsPanels";
+import { AutoJobTimer, BusinessHours, CalendarTemplates, CallingTexting, EstimateDefaults, InvoiceDefaults, MessageTemplates, NotificationPrefs, Packages, PaintCalcDefaults, ProposalPlus, ServiceCategories, TextSetting, ThemeSetting, UsersPermissions, WhatsNew } from "./SettingsPanels";
 
 interface Card {
   key: string;
@@ -59,6 +59,7 @@ const GROUPS: Group[] = [
       { key: "chemical-tracking", title: "Chemical Tracking", desc: "Pesticide application records for EPA and state compliance.", icon: "science", feature: "chemicalTracking" },
       { key: "service-categories", title: "Service Categories", desc: "Group services for filtering and reporting.", icon: "format_list_bulleted" },
       { key: "packages", title: "Packages", desc: "Bundle multiple services into one quotable item.", icon: "inventory_2" },
+      { key: "painting-calculator", title: "Painting Calculator", desc: "Target GP, labor cost, paint coverage and cabinet rates for new estimates.", icon: "format_paint" },
       { key: "hourly-rate-calculator", title: "Hourly Rate Calculator", desc: "Figure your true hourly cost from overhead and labor.", icon: "attach_money", feature: "hourlyRateCalculator" },
     ],
   },
@@ -404,6 +405,8 @@ function SettingDetail({ g, c }: { g: Group; c: Card }) {
         return <ProposalPlus />;
       case "packages":
         return <Packages />;
+      case "painting-calculator":
+        return <PaintCalcDefaults />;
       case "notifications":
         return <NotificationPrefs />;
       case "auto-job-timer":

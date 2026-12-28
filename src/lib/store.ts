@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { addInterval, ymd } from "./format";
-import { DEFAULT_TEAM, defaultSettings, makeSeed } from "./seed";
+import { DEFAULT_TEAM, defaultSettings, makeSeed, rollDemoDates, SEED_ANCHOR } from "./seed";
 import type { DB } from "./types";
 
 // The whole app reads data through useDB()/getDB() and changes it through
@@ -27,6 +27,8 @@ export function migrate(raw: DB): DB {
     d.jobs.forEach((j) => (j.crew = j.crew.map((name) => d.team.find((t) => t.name === name || t.id === name)?.id).filter((x): x is string => !!x)));
     d.version = 2;
   }
+  // Sample data saved before demo dates started following today: it was written as of SEED_ANCHOR.
+  if (!d.demoAnchor && d.company.name === "KG Painting" && d.contacts.some((c) => c.id === "c-sarah")) d.demoAnchor = SEED_ANCHOR;
   return d;
 }
 
@@ -83,7 +85,7 @@ export function readLocalData(): DB | null {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     const db = migrate(JSON.parse(raw) as DB);
-    return db.version === VERSION ? db : null;
+    return db.version === VERSION ? rollDemoDates(db) : null;
   } catch {
     return null;
   }

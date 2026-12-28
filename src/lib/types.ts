@@ -1,3 +1,5 @@
+import type { PaintCalc, PaintRates } from "./paintcalc";
+
 export type ContactType = "residential" | "commercial";
 
 export interface Address {
@@ -81,12 +83,16 @@ export interface LineItem {
   flatRate: number;
   hourly?: boolean;
   section?: boolean;
+  /** Set on lines made by the painting calculator (the area's id); re-applying the calculator replaces them. */
+  calc?: string;
 }
 
 export interface Material {
   id: string;
   name: string;
   cost: number;
+  /** Made by the painting calculator; re-applying it replaces these. */
+  calc?: boolean;
 }
 
 export interface Adjust {
@@ -156,6 +162,8 @@ export interface Estimate {
   scopeOfWork: string;
   footer: string;
   proposal?: { enabled: boolean; intro: string };
+  /** Painting calculator inputs, kept so the estimate can be re-opened and adjusted. */
+  calc?: PaintCalc;
   serviceAddress?: Address;
   createdBy: string;
   comments: string[];
@@ -292,10 +300,14 @@ export interface Settings {
   callingMode: "phone" | "clientHub";
   calendarTemplates: { id: string; title: string; minutes: number; notes: string }[];
   contactNotesTemplate: string;
+  /** Company default rates for the painting calculator (DEFAULT_PAINT_RATES when unset). */
+  paintCalc?: PaintRates;
 }
 
 export interface DB {
   version: number;
+  /** Sample data only: the day its dates were last moved to stay current (see rollDemoDates). Never saved to the cloud. */
+  demoAnchor?: string;
   company: Company;
   user: { firstName: string; lastName: string; email: string; role: string };
   plan: { name: string; trial: boolean; renews: string };

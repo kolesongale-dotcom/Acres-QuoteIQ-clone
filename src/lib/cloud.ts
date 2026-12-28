@@ -340,6 +340,7 @@ async function fetchAll(table: string, companyId: string, newestFirst: boolean):
 /** An empty company: your price book and settings from the template, no customers or jobs yet. */
 export function blankCompany(name: string, user: AppUser): DB {
   const d = makeSeed();
+  delete d.demoAnchor; // real company data: dates never move
   d.company = { name, email: user.email, phone: "", street: "", city: "", state: "", zip: "", website: "", taxRate: 0 };
   d.user = user;
   d.settings = defaultSettings(name);
