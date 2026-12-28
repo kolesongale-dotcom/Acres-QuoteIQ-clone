@@ -189,6 +189,22 @@ create trigger jobs_free_number      before insert or update of data on public.j
 create trigger estimates_free_number before insert or update of data on public.estimates for each row execute function public.claim_free_number();
 create trigger invoices_free_number  before insert or update of data on public.invoices  for each row execute function public.claim_free_number();
 
+-- ─────────────────────────── API access ───────────────────────────
+-- Newer projects don't open new tables to the API automatically, so grant
+-- exactly what signed-in users need. Row-level security still decides which
+-- rows they reach; signed-out visitors (anon) get nothing.
+
+grant usage on schema public to authenticated;
+grant select, update on public.companies to authenticated;
+grant select on public.memberships to authenticated;
+grant select, insert, update, delete on
+  public.contacts, public.services, public.packages, public.jobs, public.estimates,
+  public.invoices, public.expenses, public.events, public.notifications,
+  public.team_members, public.crews
+  to authenticated;
+revoke all on function public.is_member(uuid), public.is_member_path(text) from public, anon;
+grant execute on function public.is_member(uuid), public.is_member_path(text) to authenticated;
+
 -- ─────────────────────────── live updates ───────────────────────────
 
 alter publication supabase_realtime add table
